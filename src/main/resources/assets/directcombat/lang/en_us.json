@@ -1,0 +1,15 @@
+{
+  "item.directcombat.broken_shield": "Broken Shield",
+  "item.directcombat.shield_fragment": "Shield Fragment",
+  "key.categories.directcombat": "Direct Combat",
+  "key.directcombat.stance": "Toggle Combat Stance",
+  "message.directcombat.stance_on": "Combat stance: on",
+  "message.directcombat.stance_off": "Combat stance: off",
+  "message.directcombat.blocked": "Blocked!",
+  "message.directcombat.parried": "Parried!",
+  "message.directcombat.you_parried": "Parry!",
+  "message.directcombat.your_shield_split": "Your shield split in half!",
+  "message.directcombat.you_split_shield": "You split their shield!",
+  "hud.directcombat.hold_both": "Hold left click too, then pull the mouse back",
+  "hud.directcombat.pull_back": "Pull the mouse back to draw"
+}

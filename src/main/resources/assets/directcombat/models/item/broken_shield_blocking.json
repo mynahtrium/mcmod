@@ -1,0 +1,10 @@
+{
+  "parent": "minecraft:item/generated",
+  "textures": { "layer0": "directcombat:item/broken_shield" },
+  "display": {
+    "thirdperson_righthand": { "rotation": [45, 135, 0], "translation": [2, 2, -1], "scale": [1.0, 1.0, 1.0] },
+    "thirdperson_lefthand":  { "rotation": [45, 135, 0], "translation": [2, 2, -1], "scale": [1.0, 1.0, 1.0] },
+    "firstperson_righthand": { "rotation": [0, 180, -5], "translation": [-1, 4, -4], "scale": [1.2, 1.2, 1.2] },
+    "firstperson_lefthand":  { "rotation": [0, 180, -5], "translation": [-1, 4, -4], "scale": [1.2, 1.2, 1.2] }
+  }
+}

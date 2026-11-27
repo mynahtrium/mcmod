@@ -1,0 +1,527 @@
+package com.mynahtrium.directcombat.combat;
+
+import com.mynahtrium.directcombat.DirectCombat;
+import com.mynahtrium.directcombat.config.DCConfig;
+import com.mynahtrium.directcombat.item.BrokenShieldItem;
+import com.mynahtrium.directcombat.network.ArmStatePayload;
+import com.mynahtrium.directcombat.network.CombatFeedbackPayload;
+import com.mynahtrium.directcombat.network.MeleeHitPayload;
+import com.mynahtrium.directcombat.network.StrikeTelegraphPayload;
+import com.mynahtrium.directcombat.progression.MobGear;
+import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.tags.BlockTags;
+import net.minecraft.tags.DamageTypeTags;
+import net.minecraft.util.Mth;
+import net.minecraft.util.RandomSource;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.effect.MobEffects;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.ExperienceOrb;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.entity.projectile.AbstractArrow;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.ProjectileWeaponItem;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.CampfireBlock;
+import net.minecraft.world.phys.Vec3;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.common.damagesource.DamageContainer;
+import net.neoforged.neoforge.event.entity.living.LivingDamageEvent;
+import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
+import net.neoforged.neoforge.event.entity.living.LivingShieldBlockEvent;
+import net.neoforged.neoforge.event.entity.player.ArrowLooseEvent;
+import net.neoforged.neoforge.event.entity.player.PlayerEvent;
+import net.neoforged.neoforge.event.server.ServerStoppedEvent;
+import net.neoforged.neoforge.event.tick.EntityTickEvent;
+import net.neoforged.neoforge.event.tick.ServerTickEvent;
+import net.neoforged.neoforge.network.PacketDistributor;
+
+import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * Server half of directional combat. The client decides where its weapon and shield are and when
+ * a swing crosses a target; the server turns that into damage, blocks, parries and counters.
+ *
+ * <p>Positions are in the "combat box": x and y from -1 to 1, +x to the player's right, +y up,
+ * matching the square drawn around the crosshair.
+ */
+@EventBusSubscriber(modid = DirectCombat.MOD_ID)
+public final class ServerCombat {
+    /** A swing whose momentum equals this deals full (1.0×) damage. */
+    public static final float REFERENCE_MOMENTUM = 8.0f;
+    /** Below this weapon speed a swing does not count as a swing (also used for parries). */
+    public static final float MIN_SWING_SPEED = 2.5f;
+
+    /** Latest arm state each player reported. */
+    private static final Map<UUID, ArmStatePayload> ARMS = new ConcurrentHashMap<>();
+    /** The swing being resolved right now, only set while {@link Player#attack} runs. */
+    private static final Map<UUID, Swing> ACTIVE_SWING = new HashMap<>();
+    /** The strike each melee mob will throw next at its target. */
+    private static final Map<Mob, Strike> STRIKES = new WeakHashMap<>();
+    /** The last swing direction each mob was hit with, so it can learn repeated swings. */
+    private static final Map<Mob, float[]> LAST_SWING_DIR = new WeakHashMap<>();
+    private static final List<Task> TASKS = new ArrayList<>();
+    private static long serverTicks;
+
+    record Swing(float multiplier, float tipX, float tipY, float dirX, float dirY) {}
+
+    record Strike(float x, float y, UUID target) {}
+
+    private record Task(long due, Runnable action) {}
+
+    private ServerCombat() {}
+
+    // ------------------------------------------------------------------------------------------
+    // Packets
+    // ------------------------------------------------------------------------------------------
+
+    public static void onArmState(ArmStatePayload payload, Player player) {
+        if (player instanceof ServerPlayer) ARMS.put(player.getUUID(), payload.sanitized());
+    }
+
+    public static void onMeleeHit(MeleeHitPayload payload, Player p) {
+        if (!(p instanceof ServerPlayer player) || player.isSpectator() || !player.isAlive()) return;
+        Entity target = player.level().getEntity(payload.targetId());
+        if (target == null || target == player || !target.isAlive()) return;
+        if (target instanceof ItemEntity || target instanceof ExperienceOrb || target instanceof AbstractArrow) return;
+        if (!player.canInteractWithEntity(target, 1.0)) return;
+
+        float speed = Mth.clamp(finite(payload.speed()), 0f, 40f);
+        if (speed < MIN_SWING_SPEED * 0.9f) return;
+        float multiplier = swingMultiplier(speed, WeaponProfile.weight(player.getMainHandItem()));
+        float dx = finite(payload.dirX()), dy = finite(payload.dirY());
+        float len = Mth.sqrt(dx * dx + dy * dy);
+        if (len > 1e-4f) { dx /= len; dy /= len; } else { dx = 1f; dy = 0f; }
+
+        UUID id = player.getUUID();
+        ACTIVE_SWING.put(id, new Swing(multiplier, Mth.clamp(finite(payload.tipX()), -1f, 1f),
+                Mth.clamp(finite(payload.tipY()), -1f, 1f), dx, dy));
+        try {
+            player.attack(target);
+        } finally {
+            ACTIVE_SWING.remove(id);
+        }
+        player.resetLastActionTime();
+    }
+
+    /** Damage multiplier for a swing: momentum (speed × weight) relative to a solid swing. */
+    public static float swingMultiplier(float speed, float weight) {
+        float momentum = speed * weight;
+        return Mth.clamp(momentum / REFERENCE_MOMENTUM, DCConfig.MIN_SWING_DAMAGE.get().floatValue(),
+                DCConfig.MAX_SWING_DAMAGE.get().floatValue());
+    }
+
+    // ------------------------------------------------------------------------------------------
+    // Damage
+    // ------------------------------------------------------------------------------------------
+
+    @SubscribeEvent
+    public static void onIncomingDamage(LivingIncomingDamageEvent event) {
+        LivingEntity target = event.getEntity();
+        if (target.level().isClientSide) return;
+        DamageSource source = event.getSource();
+        Entity direct = source.getDirectEntity();
+        Entity attacker = source.getEntity();
+        boolean melee = direct != null && direct == attacker && direct instanceof LivingEntity
+                && !source.is(DamageTypeTags.IS_PROJECTILE) && !source.is(DamageTypeTags.IS_EXPLOSION);
+
+        // 1. A player's hit is as strong as their swing.
+        Swing swing = melee && attacker instanceof ServerPlayer sp ? ACTIVE_SWING.get(sp.getUUID()) : null;
+        if (swing != null) event.setAmount(event.getAmount() * swing.multiplier());
+
+        // 2. Geared mobs block with shields and parry with weapons.
+        if (swing != null && target instanceof Mob mob && MobGear.canWearGear(mob)
+                && mobDefends(event, mob, (ServerPlayer) attacker, swing)) {
+            return;
+        }
+
+        // 3. Players parry by sweeping their weapon through the incoming strike.
+        if (melee && target instanceof ServerPlayer defender && playerParries(event, defender, (LivingEntity) attacker)) {
+            return;
+        }
+
+        // 4. Some weapons punch through weak armor.
+        ItemStack weapon = weaponOf(source);
+        int pierce = WeaponProfile.pierceLevel(weapon);
+        if (pierce > 0 && !source.is(DamageTypeTags.BYPASSES_ARMOR)) {
+            float fraction = WeaponProfile.piercedArmorFraction(target, pierce);
+            if (fraction > 0f) {
+                float keep = 1f - 0.8f * fraction;
+                event.addReductionModifier(DamageContainer.Reduction.ARMOR, (container, reduction) -> reduction * keep);
+            }
+        }
+
+        // 5. Once a mob's strike lands, it winds up a new one.
+        if (melee && attacker instanceof Mob mob && target instanceof ServerPlayer player) {
+            schedule(1, () -> newStrike(mob, player));
+        }
+    }
+
+    private static boolean mobDefends(LivingIncomingDamageEvent event, Mob mob, ServerPlayer player, Swing swing) {
+        Vec3 look = mob.getViewVector(1f).multiply(1, 0, 1).normalize();
+        Vec3 toAttacker = player.position().subtract(mob.position()).multiply(1, 0, 1).normalize();
+        if (look.dot(toAttacker) < 0.3) return false; // hit from the side or behind: no defence
+
+        RandomSource random = mob.getRandom();
+        int tier = MobGear.tierOf(mob);
+        float adapt = 0f;
+        float[] last = LAST_SWING_DIR.get(mob);
+        if (last != null && last[0] * swing.dirX() + last[1] * swing.dirY() > 0.7f) {
+            adapt = DCConfig.MOB_ADAPT_BONUS.get().floatValue();
+        }
+        LAST_SWING_DIR.put(mob, new float[]{swing.dirX(), swing.dirY()});
+        float hardHit = Math.max(0f, swing.multiplier() - 1f) * 0.15f;
+
+        InteractionHand shieldHand = null;
+        if (WeaponProfile.isShield(mob.getOffhandItem())) shieldHand = InteractionHand.OFF_HAND;
+        else if (WeaponProfile.isShield(mob.getMainHandItem())) shieldHand = InteractionHand.MAIN_HAND;
+
+        if (shieldHand != null) {
+            ItemStack shield = mob.getItemInHand(shieldHand);
+            float chance = DCConfig.MOB_SHIELD_BLOCK_CHANCE.get().floatValue() + 0.05f * tier + adapt - hardHit;
+            if (shield.getItem() instanceof BrokenShieldItem) chance *= 0.6f;
+            if (random.nextFloat() < Mth.clamp(chance, 0f, 0.85f)) {
+                if (WeaponProfile.isAxe(player.getMainHandItem()) && swing.multiplier() >= DCConfig.AXE_PIERCE_SWING.get()) {
+                    ShieldBreaker.split(mob, shieldHand, shield);
+                    event.setAmount(event.getAmount() * 0.25f);
+                    feedback(player, CombatFeedbackPayload.Kind.YOU_SPLIT_SHIELD, mob);
+                    return true;
+                }
+                event.setCanceled(true);
+                shield.hurtAndBreak(Math.max(1, Mth.floor(event.getAmount())), mob, LivingEntity.getSlotForHand(shieldHand));
+                mob.level().playSound(null, mob.getX(), mob.getY(), mob.getZ(), SoundEvents.SHIELD_BLOCK, SoundSource.HOSTILE, 1f, 0.9f + random.nextFloat() * 0.2f);
+                mob.swing(shieldHand);
+                recoil(player, mob, 0.35);
+                feedback(player, CombatFeedbackPayload.Kind.MOB_BLOCKED, mob);
+                counterAttack(mob, player);
+                return true;
+            }
+        }
+
+        ItemStack main = mob.getMainHandItem();
+        if (WeaponProfile.isMeleeWeapon(main) || main.getItem() instanceof net.minecraft.world.item.DiggerItem) {
+            float chance = DCConfig.MOB_PARRY_CHANCE.get().floatValue() + 0.03f * tier + adapt * 0.75f - hardHit;
+            if (random.nextFloat() < Mth.clamp(chance, 0f, 0.6f)) {
+                event.setCanceled(true);
+                main.hurtAndBreak(1, mob, EquipmentSlot.MAINHAND);
+                clang(mob.level(), mob.getX(), mob.getEyeY() - 0.3, mob.getZ());
+                mob.swing(InteractionHand.MAIN_HAND);
+                recoil(player, mob, 0.45);
+                feedback(player, CombatFeedbackPayload.Kind.MOB_PARRIED, mob);
+                counterAttack(mob, player);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean playerParries(LivingIncomingDamageEvent event, ServerPlayer defender, LivingEntity attacker) {
+        ArmStatePayload arm = ARMS.get(defender.getUUID());
+        if (arm == null || !arm.stance() || !arm.attacking() || arm.weaponSpeed() < MIN_SWING_SPEED) return false;
+        if (!WeaponProfile.isMeleeWeapon(defender.getMainHandItem())) return false;
+        float[] strike = attackPosition(defender, event.getSource());
+        if (Mth.length(arm.weaponX() - strike[0], arm.weaponY() - strike[1]) > DCConfig.PLAYER_PARRY_RADIUS.get()) return false;
+        Vec3 look = defender.getViewVector(1f).multiply(1, 0, 1).normalize();
+        Vec3 toAttacker = attacker.position().subtract(defender.position()).multiply(1, 0, 1).normalize();
+        if (look.dot(toAttacker) < 0.0) return false;
+
+        event.setCanceled(true);
+        defender.getMainHandItem().hurtAndBreak(1, defender, EquipmentSlot.MAINHAND);
+        clang(defender.level(), attacker.getX(), attacker.getEyeY() - 0.3, attacker.getZ());
+        recoil(attacker, defender, 0.5);
+        if (attacker instanceof Mob mob) {
+            mob.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SLOWDOWN, 20, 2, false, false));
+            mob.getNavigation().stop();
+        }
+        feedback(defender, CombatFeedbackPayload.Kind.YOU_PARRIED, attacker);
+        if (attacker instanceof ServerPlayer other) feedback(other, CombatFeedbackPayload.Kind.MOB_PARRIED, defender);
+        return true;
+    }
+
+    @SubscribeEvent
+    public static void onShieldBlock(LivingShieldBlockEvent event) {
+        LivingEntity defender = event.getEntity();
+        if (defender.level().isClientSide || !event.getBlocked()) return;
+        ItemStack shield = defender.getUseItem();
+        if (!WeaponProfile.isShield(shield)) return;
+        boolean broken = shield.getItem() instanceof BrokenShieldItem;
+        DamageSource source = event.getDamageSource();
+
+        // The shield only covers the part of the combat box it is held over.
+        if (defender instanceof ServerPlayer player) {
+            ArmStatePayload arm = ARMS.getOrDefault(player.getUUID(), ArmStatePayload.IDLE);
+            float[] strike = attackPosition(player, source);
+            double coverage = broken ? DCConfig.BROKEN_SHIELD_COVERAGE.get() : DCConfig.SHIELD_COVERAGE.get();
+            if (Mth.length(arm.shieldX() - strike[0], arm.shieldY() - strike[1]) > coverage) {
+                event.setBlocked(false);
+                return;
+            }
+        }
+
+        Entity direct = source.getDirectEntity();
+        if (direct instanceof LivingEntity attacker && direct == source.getEntity() && WeaponProfile.isAxe(attacker.getMainHandItem())) {
+            boolean split;
+            if (attacker instanceof ServerPlayer ap) {
+                Swing swing = ACTIVE_SWING.get(ap.getUUID());
+                split = swing != null && swing.multiplier() >= DCConfig.AXE_PIERCE_SWING.get();
+            } else {
+                split = attacker.getRandom().nextFloat() < DCConfig.MOB_AXE_PIERCE_CHANCE.get();
+            }
+            if (split) {
+                // The axe goes through: 25% of the hit reaches the holder.
+                event.setBlockedDamage(event.getOriginalBlockedDamage() * 0.75f);
+                event.setShieldDamage(0f);
+                ShieldBreaker.split(defender, defender.getUsedItemHand(), shield);
+                if (defender instanceof ServerPlayer p) feedback(p, CombatFeedbackPayload.Kind.YOUR_SHIELD_SPLIT, attacker);
+                if (attacker instanceof ServerPlayer ap) feedback(ap, CombatFeedbackPayload.Kind.YOU_SPLIT_SHIELD, defender);
+                return;
+            }
+        }
+
+        // A light, broken shield can't absorb the blow: it knocks the holder back.
+        if (broken && direct instanceof LivingEntity attacker && !source.is(DamageTypeTags.IS_PROJECTILE)) {
+            recoil(defender, attacker, 0.3);
+        }
+        if (defender instanceof ServerPlayer p) feedback(p, CombatFeedbackPayload.Kind.YOU_BLOCKED, direct);
+    }
+
+    @SubscribeEvent
+    public static void onArrowLoose(ArrowLooseEvent event) {
+        if (event.getLevel().isClientSide) return;
+        ArmStatePayload arm = ARMS.get(event.getEntity().getUUID());
+        if (arm == null) return; // not driven by our client (fake players, automation)
+        float draw = arm.bowDraw();
+        if (draw < 0.08f) {
+            event.setCanceled(true); // the string was never pulled back
+            return;
+        }
+        event.setCharge(chargeForDraw(draw));
+    }
+
+    /** Use ticks that give a bow power equal to {@code draw} (inverts {@code BowItem.getPowerForTime}). */
+    public static int chargeForDraw(float draw) {
+        double f = -1.0 + Math.sqrt(1.0 + 3.0 * Mth.clamp(draw, 0f, 1f));
+        return Math.max(1, (int) Math.round(f * 20.0));
+    }
+
+    // ------------------------------------------------------------------------------------------
+    // Leather burns
+    // ------------------------------------------------------------------------------------------
+
+    @SubscribeEvent
+    public static void onDamagePost(LivingDamageEvent.Post event) {
+        LivingEntity entity = event.getEntity();
+        if (entity.level().isClientSide || !event.getSource().is(DamageTypeTags.IS_FIRE)) return;
+        igniteLeather(entity, 1f);
+    }
+
+    private static void igniteLeather(LivingEntity entity, float chanceScale) {
+        if (!(entity.level() instanceof ServerLevel level) || entity.isInWaterRainOrBubble()) return;
+        float chance = DCConfig.LEATHER_IGNITE_CHANCE.get().floatValue() * chanceScale;
+        int burning = 0;
+        for (EquipmentSlot slot : EquipmentSlot.values()) {
+            if (slot.getType() != EquipmentSlot.Type.HUMANOID_ARMOR) continue;
+            ItemStack stack = entity.getItemBySlot(slot);
+            if (WeaponProfile.isLeather(stack) && entity.getRandom().nextFloat() < chance) {
+                stack.hurtAndBreak(2, entity, slot);
+                burning++;
+            }
+        }
+        if (burning > 0) {
+            entity.setRemainingFireTicks(Math.max(entity.getRemainingFireTicks(), 60 + 30 * burning));
+            level.sendParticles(ParticleTypes.LARGE_SMOKE, entity.getX(), entity.getY() + entity.getBbHeight() * 0.6, entity.getZ(),
+                    3 * burning, entity.getBbWidth() * 0.3, entity.getBbHeight() * 0.25, entity.getBbWidth() * 0.3, 0.01);
+        }
+    }
+
+    private static boolean wearsLeather(LivingEntity entity) {
+        for (EquipmentSlot slot : EquipmentSlot.values()) {
+            if (slot.getType() == EquipmentSlot.Type.HUMANOID_ARMOR && WeaponProfile.isLeather(entity.getItemBySlot(slot))) return true;
+        }
+        return false;
+    }
+
+    private static boolean nearFire(LivingEntity entity) {
+        return entity.level().getBlockStatesIfLoaded(entity.getBoundingBox().inflate(0.35)).anyMatch(state ->
+                state.is(BlockTags.FIRE) || state.is(Blocks.LAVA) || state.is(Blocks.MAGMA_BLOCK)
+                        || (state.is(BlockTags.CAMPFIRES) && CampfireBlock.isLitCampfire(state)));
+    }
+
+    // ------------------------------------------------------------------------------------------
+    // Ticking: strikes, leather, scheduled work
+    // ------------------------------------------------------------------------------------------
+
+    @SubscribeEvent
+    public static void onEntityTick(EntityTickEvent.Post event) {
+        if (!(event.getEntity() instanceof LivingEntity living) || living.level().isClientSide) return;
+        if (living.tickCount % 20 == 0 && !living.isOnFire() && wearsLeather(living) && nearFire(living)) {
+            igniteLeather(living, 0.5f);
+        }
+        if (living instanceof Mob mob && mob.tickCount % 5 == 0 && MobGear.canWearGear(mob)) {
+            trackStrike(mob);
+        }
+    }
+
+    private static void trackStrike(Mob mob) {
+        if (holdsRanged(mob)) {
+            STRIKES.remove(mob);
+            return;
+        }
+        if (!(mob.getTarget() instanceof ServerPlayer player) || mob.distanceToSqr(player) > 100.0) {
+            STRIKES.remove(mob);
+            return;
+        }
+        Strike strike = STRIKES.get(mob);
+        if (strike == null || !strike.target().equals(player.getUUID())) newStrike(mob, player);
+    }
+
+    private static boolean holdsRanged(Mob mob) {
+        return mob.getMainHandItem().getItem() instanceof ProjectileWeaponItem;
+    }
+
+    /** Picks where this mob's next strike lands in the player's combat box and tells the player. */
+    private static void newStrike(Mob mob, ServerPlayer player) {
+        sendStrike(mob, player, false);
+    }
+
+    private static void sendStrike(Mob mob, ServerPlayer player, boolean counter) {
+        if (!mob.isAlive() || player.isRemoved()) return;
+        RandomSource r = mob.getRandom();
+        float x, y;
+        if (r.nextFloat() < 0.12f) {
+            x = 0f; y = 0f; // straight thrust
+        } else {
+            float angle = (r.nextInt(8) * 45f + (r.nextFloat() - 0.5f) * 24f) * Mth.DEG_TO_RAD;
+            float radius = 0.6f + r.nextFloat() * 0.25f;
+            x = Mth.cos(angle) * radius;
+            y = Mth.sin(angle) * radius;
+        }
+        STRIKES.put(mob, new Strike(x, y, player.getUUID()));
+        PacketDistributor.sendToPlayer(player, new StrikeTelegraphPayload(mob.getId(), x, y, counter));
+    }
+
+    private static void counterAttack(Mob mob, ServerPlayer player) {
+        if (holdsRanged(mob) || !mob.getAttributes().hasAttribute(Attributes.ATTACK_DAMAGE)) return;
+        sendStrike(mob, player, true);
+        schedule(DCConfig.MOB_COUNTER_DELAY.get(), () -> {
+            if (mob.isAlive() && player.isAlive() && !player.isRemoved() && mob.level() == player.level()
+                    && mob.distanceToSqr(player) < 3.3 * 3.3 && mob.hasLineOfSight(player)) {
+                mob.getLookControl().setLookAt(player);
+                mob.swing(InteractionHand.MAIN_HAND);
+                mob.doHurtTarget(player);
+            }
+        });
+    }
+
+    @SubscribeEvent
+    public static void onServerTick(ServerTickEvent.Post event) {
+        serverTicks++;
+        if (TASKS.isEmpty()) return;
+        List<Task> due = new ArrayList<>();
+        TASKS.removeIf(task -> {
+            if (task.due() <= serverTicks) {
+                due.add(task);
+                return true;
+            }
+            return false;
+        });
+        for (Task task : due) {
+            try {
+                task.action().run();
+            } catch (RuntimeException e) {
+                DirectCombat.LOGGER.error("Scheduled combat task failed", e);
+            }
+        }
+    }
+
+    private static void schedule(int ticks, Runnable action) {
+        TASKS.add(new Task(serverTicks + ticks, action));
+    }
+
+    @SubscribeEvent
+    public static void onLogout(PlayerEvent.PlayerLoggedOutEvent event) {
+        ARMS.remove(event.getEntity().getUUID());
+        ACTIVE_SWING.remove(event.getEntity().getUUID());
+    }
+
+    @SubscribeEvent
+    public static void onServerStopped(ServerStoppedEvent event) {
+        ARMS.clear();
+        ACTIVE_SWING.clear();
+        STRIKES.clear();
+        LAST_SWING_DIR.clear();
+        TASKS.clear();
+    }
+
+    // ------------------------------------------------------------------------------------------
+    // Helpers
+    // ------------------------------------------------------------------------------------------
+
+    /**
+     * Where in the defender's combat box an attack arrives: a mob's telegraphed strike, the
+     * mirrored weapon position of an attacking player, or the attacker's on-screen direction.
+     */
+    static float[] attackPosition(LivingEntity defender, DamageSource source) {
+        Entity direct = source.getDirectEntity();
+        if (direct instanceof Mob mob) {
+            Strike strike = STRIKES.get(mob);
+            if (strike != null && strike.target().equals(defender.getUUID())) return new float[]{strike.x(), strike.y()};
+        }
+        if (direct instanceof ServerPlayer attacker) {
+            Swing swing = ACTIVE_SWING.get(attacker.getUUID());
+            // Facing each other, the attacker's right is the defender's left.
+            if (swing != null) return new float[]{-swing.tipX(), swing.tipY()};
+        }
+        Vec3 from = direct != null ? direct.getBoundingBox().getCenter() : source.getSourcePosition();
+        if (from == null) return new float[]{0f, 0f};
+        Vec3 d = from.subtract(defender.getEyePosition());
+        double horizontal = Math.sqrt(d.x * d.x + d.z * d.z);
+        float yawTo = (float) (Mth.atan2(d.z, d.x) * Mth.RAD_TO_DEG) - 90f;
+        float pitchTo = (float) (-(Mth.atan2(d.y, horizontal) * Mth.RAD_TO_DEG));
+        float relYaw = Mth.wrapDegrees(yawTo - defender.getYHeadRot());
+        float relPitch = pitchTo - defender.getXRot();
+        return new float[]{Mth.clamp(relYaw / 45f, -1f, 1f), Mth.clamp(-relPitch / 45f, -1f, 1f)};
+    }
+
+    private static ItemStack weaponOf(DamageSource source) {
+        Entity direct = source.getDirectEntity();
+        if (direct instanceof AbstractArrow arrow) {
+            ItemStack weapon = arrow.getWeaponItem();
+            return weapon == null ? ItemStack.EMPTY : weapon;
+        }
+        if (direct instanceof LivingEntity living && direct == source.getEntity()) return living.getMainHandItem();
+        return ItemStack.EMPTY;
+    }
+
+    /** Pushes {@code entity} away from {@code from}. */
+    private static void recoil(LivingEntity entity, Entity from, double strength) {
+        entity.knockback(strength, from.getX() - entity.getX(), from.getZ() - entity.getZ());
+        entity.hurtMarked = true;
+    }
+
+    private static void clang(net.minecraft.world.level.Level level, double x, double y, double z) {
+        level.playSound(null, x, y, z, SoundEvents.ANVIL_PLACE, SoundSource.PLAYERS, 0.35f, 1.8f);
+        if (level instanceof ServerLevel server) server.sendParticles(ParticleTypes.CRIT, x, y, z, 10, 0.15, 0.15, 0.15, 0.3);
+    }
+
+    private static void feedback(ServerPlayer player, CombatFeedbackPayload.Kind kind, Entity other) {
+        PacketDistributor.sendToPlayer(player, new CombatFeedbackPayload(kind, other == null ? -1 : other.getId()));
+    }
+
+    private static float finite(float f) {
+        return Float.isFinite(f) ? f : 0f;
+    }
+}
