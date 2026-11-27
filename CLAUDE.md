@@ -26,6 +26,7 @@ NeoForge mod for **Minecraft 1.21.1** (NeoForge 21.1.268, ModDevGradle 2.0.149, 
 | `client/CombatHud` | Replaces the crosshair: combat box, weapon tip, shield square, bow landing point, telegraphs, QTE |
 | `client/CombatView` | Maps between the combat box, screen pixels and world rays; arrow trajectory |
 | `client/MobGuardPose` | Raised-shield arm pose for mobs |
+| `client/ParryEffects` | Perfect parry: white flash, client-side entity freeze (`ParryPayload`) |
 | `mixin/*` | `MouseHandler.turnPlayer` redirect (mouse capture), first-person arm offset, broken-shield walk speed, mob shield pose (after `setupAnim` in `LivingEntityRenderer.render`), illager arm accessor |
 | `network/*` | Payloads, registered in `Network` (protocol "1") |
 
@@ -36,13 +37,14 @@ NeoForge mod for **Minecraft 1.21.1** (NeoForge 21.1.268, ModDevGradle 2.0.149, 
 ## Status
 
 - **Branch:** `claude/minecraft-combat-mod-q6r197`. Everything is committed and pushed. There is no PR.
-- **Verified:** `./gradlew build` passes, and the dedicated server boots cleanly. Mob gearing was verified on a live server via RCON summons: tiers scale, creepers are skipped, config pools are used.
-- **Not verified in game:** everything client-side (mouse capture, swings, HUD, bow draw, clash QTE, mob shield pose, first-person arm movement). The owner said they'll do client testing themselves. Don't launch the client unless asked.
+- **Verified:** `./gradlew build` passes, and the dedicated server boots cleanly (rechecked after adding perfect parry; the `[parry]` config section generates). Mob gearing was verified on a live server via RCON summons: tiers scale, creepers are skipped, config pools are used.
+- **Not verified in game:** everything client-side (mouse capture, swings, HUD, bow draw, clash QTE, mob shield pose, first-person arm movement), and perfect parry (timing window, time stop, white flash). The owner said they'll do client testing themselves. Don't launch the client unless asked.
 - **Needs tuning:** feel constants are untuned guesses:
   - `Arm` stiffness (320/weight) and speed cap
   - `ServerCombat.MIN_SWING_SPEED` (2.5) and `REFERENCE_MOMENTUM` (8)
   - `ClientClash.PUSH_DISTANCE` (0.4)
   - draw rate in `ClientCombat.handleTurn`
+  - perfect parry: window 4 ticks, freeze 5 ticks, flash 60 ms + 140 ms fade (`ParryEffects`)
 - **Placeholder art:** the textures (`broken_shield.png`, `shield_fragment.png`) are generated 16×16 pixel art.
 - **Possible follow-ups (none requested yet):**
   - mob shield/parry chances by mob type
@@ -53,7 +55,7 @@ NeoForge mod for **Minecraft 1.21.1** (NeoForge 21.1.268, ModDevGradle 2.0.149, 
 
 ## Working in this repo
 
-- **Build:** `./gradlew build`. Decompiled MC+NeoForge sources: `./gradlew createMinecraftArtifacts` writes `build/moddev/artifacts/neoforge-21.1.268-sources.jar`. Unzip it to check signatures before writing mixins or event code.
+- **Build:** `./gradlew build` (needs Java 21, the system default; Gradle fails on Java 25). Decompiled MC+NeoForge sources: `./gradlew createMinecraftArtifacts` writes `build/moddev/artifacts/neoforge-21.1.268-sources.jar`. Unzip it to check signatures before writing mixins or event code.
 - **Server testing:** `./gradlew runServer` uses `run/`. It needs `run/eula.txt` (`eula=true`). Gradle does not forward stdin, so enable RCON in `run/server.properties` (`enable-rcon=true`, `rcon.password=…`, `rcon.port=25575`) and send commands with a small Python RCON client. Delete `run/` afterwards; it is gitignored anyway.
 - **Client in this container:** Xvfb, Mesa and python-xlib (XTest) are available if a headless client run is ever needed. There is no audio device; the OpenAL error is harmless.
 - **Defaults rule:** new tunables go in config, and defaults must keep current behaviour. The owner asked for all offense/defense tools to be configurable.

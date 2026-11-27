@@ -38,6 +38,7 @@ The crosshair becomes a square **combat box**. Holding a button hands the mouse 
   - **Win:** the opponent is staggered and you get an opening. Your next hit within 2 seconds deals 1.5× and can't be blocked or parried. A flawless win can knock the weapon out of a mob's hand.
   - **Lose:** you're thrown back and the mob counter-attacks.
   - **PvP:** both players get their own arrows, and the first to finish wins.
+- **Perfect parry.** Raise your shield, or press LMB with your weapon in the strike's path, within 0.2 s of a hit landing (the window is `[parry] windowTicks`). The hit does nothing and costs no durability. The attacker is thrown back and slowed, and you get the same opening as a clash win. Time also stops for 0.25 s for every mob, arrow and item within 30 blocks, and everyone nearby sees a white flash. Players are never frozen. A shield perfect parry also stops arrows. This is separate from the ordinary sweep parry.
 - **Shields block directionally.** A block only works if the incoming strike falls inside the shield's square.
 - **Axes split shields.** A hard axe hit (players) or an unlucky one (mobs, 30%) splits a shield. It becomes a **Broken Shield**, a **Shield Fragment** drops on the ground, and 25% of the hit gets through. A broken shield split again is destroyed.
 - **Broken shields** cover less area, move faster and slow you down less while blocking. Each block knocks you back a little. Put one in a crafting grid with a Shield Fragment to get a full shield back, with its banner and enchantments kept.
@@ -61,10 +62,10 @@ Data-pack tags:
 ## Configuration
 
 - `config/directcombat-common.toml`:
-  - `[progression]`, `[combat]`, `[clash]`: tier rates, drop chances, shield coverage, block/parry chances, the axe-split threshold, swing damage, clash timing.
+  - `[progression]`, `[combat]`, `[clash]`, `[parry]`: tier rates, drop chances, shield coverage, block/parry chances, the axe-split threshold, swing damage, clash timing, perfect parry window, stun, time-stop radius and length.
   - `[equipment]`: every offense and defense tool. This covers what counts as a melee weapon, clash tool, bow, shield, broken shield or shield splitter, plus item weights, material weight multipliers, pierce levels, armor hardness and which armor burns. Entries can be an item id (`minecraft:iron_sword`), a tag (`#minecraft:axes`) or a pattern (`minecraft:netherite_*`). In `entry=value` lists, the first match wins.
   - `[mobGear]`: weapon and armor pools for each tier (`item=weight`, with armor given as a set prefix like `minecraft:iron`), shield items and chances, skeleton melee and drowned trident chances, axe-only/sword-only mobs, and enchant chances. Which mobs can carry shields is the `directcombat:shield_users` entity tag.
-- `config/directcombat-client.toml`: arm and draw sensitivity, auto stance, combat box size, telegraphs on/off.
+- `config/directcombat-client.toml`: arm and draw sensitivity, auto stance, combat box size, telegraphs on/off, parry flash on/off.
 
 ## Code layout
 
@@ -77,5 +78,6 @@ Data-pack tags:
 | `client/ClientCombat`, `client/Arm` | Mouse-driven arm physics and swing hit detection |
 | `client/ClientClash` | Clash QTE input (client side) |
 | `client/CombatHud` | Crosshair replacement |
+| `client/ParryEffects` | Perfect parry flash and client-side time stop |
 | `client/MobGuardPose` | Raised-shield arm pose for mobs |
 | `mixin/` | Mouse capture, first-person arm offset, broken-shield walk speed, mob shield pose |

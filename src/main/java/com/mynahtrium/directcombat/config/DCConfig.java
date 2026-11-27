@@ -28,6 +28,10 @@ public final class DCConfig {
     public static final ModConfigSpec.IntValue MOB_COUNTER_DELAY;
     public static final ModConfigSpec.IntValue MOB_GUARD_TICKS;
     public static final ModConfigSpec.DoubleValue PLAYER_PARRY_RADIUS;
+    public static final ModConfigSpec.IntValue PERFECT_PARRY_TICKS;
+    public static final ModConfigSpec.IntValue PERFECT_PARRY_STUN_TICKS;
+    public static final ModConfigSpec.DoubleValue PARRY_FREEZE_RADIUS;
+    public static final ModConfigSpec.IntValue PARRY_FREEZE_TICKS;
     public static final ModConfigSpec.DoubleValue MIN_SWING_DAMAGE;
     public static final ModConfigSpec.DoubleValue MAX_SWING_DAMAGE;
     public static final ModConfigSpec.DoubleValue LEATHER_IGNITE_CHANCE;
@@ -111,6 +115,17 @@ public final class DCConfig {
         CLASH_OPENING_TICKS = B.comment("How long the winner has a free, unblockable hit.").defineInRange("openingTicks", 40, 0, 400);
         CLASH_OPENING_BONUS = B.comment("Damage multiplier of that free hit.").defineInRange("openingBonus", 1.5, 1.0, 10.0);
         CLASH_COOLDOWN_TICKS = B.comment("Ticks before the same fighter can clash again.").defineInRange("cooldownTicks", 30, 0, 1200);
+        B.pop();
+
+        B.comment("Perfect parries: raise your shield, or your weapon into the strike, just as a hit lands.").push("parry");
+        PERFECT_PARRY_TICKS = B.comment("How recently (ticks) the shield or weapon must have been raised when the hit lands. 0 turns perfect parries off.")
+                .defineInRange("windowTicks", 4, 0, 40);
+        PERFECT_PARRY_STUN_TICKS = B.comment("How long a perfectly parried mob is slowed. The parrier also gets a clash opening (see [clash]).")
+                .defineInRange("stunTicks", 40, 0, 400);
+        PARRY_FREEZE_RADIUS = B.comment("Radius (blocks) around the parrier in which time stops and players see the white flash.")
+                .defineInRange("freezeRadius", 30.0, 0.0, 128.0);
+        PARRY_FREEZE_TICKS = B.comment("How long time stops, in ticks (20 ticks = 1 s). Players are never frozen.")
+                .defineInRange("freezeTicks", 5, 0, 100);
         B.pop();
     }
 

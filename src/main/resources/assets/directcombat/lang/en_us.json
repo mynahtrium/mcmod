@@ -8,6 +8,7 @@
   "message.directcombat.blocked": "Blocked!",
   "message.directcombat.parried": "Parried!",
   "message.directcombat.you_parried": "Parry!",
+  "message.directcombat.perfect_parry": "PERFECT PARRY!",
   "message.directcombat.your_shield_split": "Your shield split in half!",
   "message.directcombat.you_split_shield": "You split their shield!",
   "hud.directcombat.hold_both": "Hold left click too, then pull the mouse back",

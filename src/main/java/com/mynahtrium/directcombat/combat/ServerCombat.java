@@ -5,9 +5,11 @@ import com.mynahtrium.directcombat.config.DCConfig;
 import com.mynahtrium.directcombat.network.ArmStatePayload;
 import com.mynahtrium.directcombat.network.CombatFeedbackPayload;
 import com.mynahtrium.directcombat.network.MeleeHitPayload;
+import com.mynahtrium.directcombat.network.ParryPayload;
 import com.mynahtrium.directcombat.network.StrikeTelegraphPayload;
 import com.mynahtrium.directcombat.progression.MobGear;
 import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
@@ -31,6 +33,7 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.projectile.AbstractArrow;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.ProjectileWeaponItem;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.CampfireBlock;
 import net.minecraft.world.phys.Vec3;
@@ -76,6 +79,10 @@ public final class ServerCombat {
     private static final Map<Mob, Long> GUARD_UNTIL = new WeakHashMap<>();
     /** Players whose current hit is a clash opening: it can't be blocked. */
     private static final Set<UUID> OPENING_HITS = new HashSet<>();
+    /** Server tick at which each player last raised their weapon (pressed the attack button in stance). */
+    private static final Map<UUID, Long> WEAPON_RAISED_AT = new HashMap<>();
+    /** Areas where time is stopped after a perfect parry. */
+    private static final List<Freeze> FREEZES = new ArrayList<>();
     private static final List<Task> TASKS = new ArrayList<>();
     private static long serverTicks;
 
@@ -85,6 +92,9 @@ public final class ServerCombat {
 
     private record Task(long due, Runnable action) {}
 
+    /** Non-player entities within the radius skip their ticks after {@code from} up to and including {@code until}. */
+    private record Freeze(ResourceKey<Level> level, Vec3 center, double radiusSq, long from, long until) {}
+
     private ServerCombat() {}
 
     // ------------------------------------------------------------------------------------------
@@ -92,7 +102,10 @@ public final class ServerCombat {
     // ------------------------------------------------------------------------------------------
 
     public static void onArmState(ArmStatePayload payload, Player player) {
-        if (player instanceof ServerPlayer) ARMS.put(player.getUUID(), payload.sanitized());
+        if (!(player instanceof ServerPlayer)) return;
+        ArmStatePayload next = payload.sanitized();
+        ArmStatePayload prev = ARMS.put(player.getUUID(), next);
+        if (next.attacking() && (prev == null || !prev.attacking())) WEAPON_RAISED_AT.put(player.getUUID(), serverTicks);
     }
 
     public static void onMeleeHit(MeleeHitPayload payload, Player p) {
@@ -167,14 +180,17 @@ public final class ServerCombat {
             if (mobDefends(event, mob, (ServerPlayer) attacker, swing)) return;
         }
 
-        // 3. Players clash by holding their weapon in the incoming strike's path,
+        // 3. A shield or weapon raised just as the hit lands is a perfect parry: time stops.
+        if (!opening && target instanceof ServerPlayer defender && perfectParry(event, defender, melee)) return;
+
+        // 4. Players clash by holding their weapon in the incoming strike's path,
         //    or parry by sweeping it through fast.
         if (melee && !opening && target instanceof ServerPlayer defender) {
             if (clashWithPlayer(event, defender, (LivingEntity) attacker)) return;
             if (playerParries(event, defender, (LivingEntity) attacker)) return;
         }
 
-        // 4. Some weapons punch through weak armor.
+        // 5. Some weapons punch through weak armor.
         ItemStack weapon = weaponOf(source);
         int pierce = WeaponProfile.pierceLevel(weapon);
         if (pierce > 0 && !source.is(DamageTypeTags.BYPASSES_ARMOR)) {
@@ -185,7 +201,7 @@ public final class ServerCombat {
             }
         }
 
-        // 5. Once a mob's strike lands, it winds up a new one.
+        // 6. Once a mob's strike lands, it winds up a new one.
         if (melee && attacker instanceof Mob mob && target instanceof ServerPlayer player) {
             schedule(1, () -> newStrike(mob, player));
         }
@@ -312,6 +328,67 @@ public final class ServerCombat {
         feedback(defender, CombatFeedbackPayload.Kind.YOU_PARRIED, attacker);
         if (attacker instanceof ServerPlayer other) feedback(other, CombatFeedbackPayload.Kind.MOB_PARRIED, defender);
         return true;
+    }
+
+    /**
+     * A block timed within {@code perfectParryTicks} of the hit: the shield was raised that recently
+     * (before vanilla even counts it as blocking), or the weapon was raised into the strike's path.
+     * The hit is cancelled at no cost, the attacker is thrown and stunned, the defender gets a clash
+     * opening, and time stops around the defender.
+     */
+    private static boolean perfectParry(LivingIncomingDamageEvent event, ServerPlayer defender, boolean melee) {
+        int window = DCConfig.PERFECT_PARRY_TICKS.get();
+        if (window <= 0) return false;
+        DamageSource source = event.getSource();
+        Entity direct = source.getDirectEntity();
+        if (direct == null || source.is(DamageTypeTags.BYPASSES_SHIELD) || !facing(defender, direct, 0.0)) return false;
+        float[] strike = attackPosition(defender, source);
+        ArmStatePayload arm = ARMS.getOrDefault(defender.getUUID(), ArmStatePayload.IDLE);
+
+        boolean shield = false;
+        ItemStack used = defender.getUseItem();
+        if (defender.isUsingItem() && WeaponProfile.isShield(used) && defender.getTicksUsingItem() <= window) {
+            double coverage = WeaponProfile.isBrokenShield(used) ? DCConfig.BROKEN_SHIELD_COVERAGE.get() : DCConfig.SHIELD_COVERAGE.get();
+            shield = Mth.length(arm.shieldX() - strike[0], arm.shieldY() - strike[1]) <= coverage;
+        }
+        boolean weapon = false;
+        if (!shield && melee && arm.stance() && arm.attacking() && WeaponProfile.isMeleeWeapon(defender.getMainHandItem())) {
+            Long raised = WEAPON_RAISED_AT.get(defender.getUUID());
+            weapon = raised != null && serverTicks - raised <= window
+                    && Mth.length(arm.weaponX() - strike[0], arm.weaponY() - strike[1]) <= DCConfig.PLAYER_PARRY_RADIUS.get();
+        }
+        if (!shield && !weapon) return false;
+
+        event.setCanceled(true);
+        Level level = defender.level();
+        Vec3 at = defender.getEyePosition().add(defender.getViewVector(1f).scale(0.8));
+        clang(level, at.x, at.y, at.z);
+        level.playSound(null, at.x, at.y, at.z, SoundEvents.ANVIL_LAND, SoundSource.PLAYERS, 0.6f, 1.9f);
+        if (melee && source.getEntity() instanceof LivingEntity attacker) {
+            recoil(attacker, defender, 0.8);
+            int stun = DCConfig.PERFECT_PARRY_STUN_TICKS.get();
+            if (attacker instanceof Mob mob) {
+                if (stun > 0) mob.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SLOWDOWN, stun, 3, false, false));
+                mob.getNavigation().stop();
+            } else if (attacker instanceof ServerPlayer other) {
+                other.resetAttackStrengthTicker();
+            }
+            Clash.grantOpening(defender, attacker);
+        }
+        stopTime(defender, shield);
+        return true;
+    }
+
+    /** Stops every non-player entity around the parry for a moment and tells nearby clients to flash. */
+    private static void stopTime(ServerPlayer parrier, boolean shield) {
+        int ticks = DCConfig.PARRY_FREEZE_TICKS.get();
+        double radius = DCConfig.PARRY_FREEZE_RADIUS.get();
+        Vec3 center = parrier.position();
+        if (ticks > 0 && radius > 0) {
+            FREEZES.add(new Freeze(parrier.level().dimension(), center, radius * radius, serverTicks, serverTicks + ticks));
+        }
+        PacketDistributor.sendToPlayersNear(parrier.serverLevel(), null, center.x, center.y, center.z, Math.max(radius, 1.0),
+                new ParryPayload(center.x, center.y, center.z, (float) radius, ticks, parrier.getId(), shield));
     }
 
     @SubscribeEvent
@@ -461,6 +538,20 @@ public final class ServerCombat {
     // ------------------------------------------------------------------------------------------
 
     @SubscribeEvent
+    public static void onEntityTickPre(EntityTickEvent.Pre event) {
+        if (FREEZES.isEmpty()) return;
+        Entity entity = event.getEntity();
+        if (entity.level().isClientSide || entity instanceof Player) return;
+        for (Freeze freeze : FREEZES) {
+            if (serverTicks > freeze.from() && serverTicks <= freeze.until() && entity.level().dimension() == freeze.level()
+                    && entity.distanceToSqr(freeze.center()) <= freeze.radiusSq()) {
+                event.setCanceled(true);
+                return;
+            }
+        }
+    }
+
+    @SubscribeEvent
     public static void onEntityTick(EntityTickEvent.Post event) {
         if (!(event.getEntity() instanceof LivingEntity living) || living.level().isClientSide) return;
         if (living.tickCount % 20 == 0 && !living.isOnFire() && wearsLeather(living) && nearFire(living)) {
@@ -526,6 +617,7 @@ public final class ServerCombat {
     @SubscribeEvent
     public static void onServerTick(ServerTickEvent.Post event) {
         serverTicks++;
+        FREEZES.removeIf(f -> f.until() < serverTicks);
         if (TASKS.isEmpty()) return;
         List<Task> due = new ArrayList<>();
         TASKS.removeIf(task -> {
@@ -552,6 +644,7 @@ public final class ServerCombat {
     public static void onLogout(PlayerEvent.PlayerLoggedOutEvent event) {
         ARMS.remove(event.getEntity().getUUID());
         ACTIVE_SWING.remove(event.getEntity().getUUID());
+        WEAPON_RAISED_AT.remove(event.getEntity().getUUID());
     }
 
     @SubscribeEvent
@@ -563,6 +656,8 @@ public final class ServerCombat {
         GUARD_UNTIL.clear();
         OPENING_HITS.clear();
         TASKS.clear();
+        WEAPON_RAISED_AT.clear();
+        FREEZES.clear();
     }
 
     // ------------------------------------------------------------------------------------------

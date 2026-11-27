@@ -10,6 +10,7 @@ import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
 import net.neoforged.neoforge.client.event.*;
 import net.neoforged.neoforge.client.gui.VanillaGuiLayers;
+import net.neoforged.neoforge.event.tick.EntityTickEvent;
 
 public final class ClientEvents {
     private ClientEvents() {}
@@ -30,6 +31,7 @@ public final class ClientEvents {
         @SubscribeEvent
         public static void onRegisterGui(RegisterGuiLayersEvent event) {
             event.registerAbove(VanillaGuiLayers.CROSSHAIR, DirectCombat.id("combat_hud"), CombatHud::render);
+            event.registerAboveAll(DirectCombat.id("parry_flash"), ParryEffects::render);
         }
     }
 
@@ -38,6 +40,17 @@ public final class ClientEvents {
         @SubscribeEvent
         public static void onTick(ClientTickEvent.Pre event) {
             ClientCombat.onClientTick();
+        }
+
+        @SubscribeEvent
+        public static void onTickEnd(ClientTickEvent.Post event) {
+            ParryEffects.onClientTickEnd();
+        }
+
+        /** Time stopped by a perfect parry: nearby entities hold still on this client too. */
+        @SubscribeEvent
+        public static void onEntityTick(EntityTickEvent.Pre event) {
+            if (event.getEntity().level().isClientSide && ParryEffects.frozen(event.getEntity())) event.setCanceled(true);
         }
 
         @SubscribeEvent

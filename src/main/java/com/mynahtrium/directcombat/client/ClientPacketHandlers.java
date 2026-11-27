@@ -3,6 +3,7 @@ package com.mynahtrium.directcombat.client;
 import com.mynahtrium.directcombat.network.ClashEndPayload;
 import com.mynahtrium.directcombat.network.ClashStartPayload;
 import com.mynahtrium.directcombat.network.CombatFeedbackPayload;
+import com.mynahtrium.directcombat.network.ParryPayload;
 import com.mynahtrium.directcombat.network.StrikeTelegraphPayload;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
@@ -58,7 +59,12 @@ public final class ClientPacketHandlers {
         ClientClash.onEnd(payload);
     }
 
+    public static void onParry(ParryPayload payload) {
+        ParryEffects.onParry(payload);
+    }
+
     public static void clear() {
         TELEGRAPHS.clear();
+        ParryEffects.reset();
     }
 }

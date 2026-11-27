@@ -123,6 +123,11 @@ public final class Clash {
         return clash != null && (clash.first.player == b || clash.opponent == b);
     }
 
+    /** Gives the player a free, unblockable hit on the target, as if they had won a clash. */
+    public static void grantOpening(ServerPlayer player, Entity target) {
+        OPENINGS.put(player.getUUID(), new Opening(target.getId(), player.server.getTickCount() + DCConfig.CLASH_OPENING_TICKS.get()));
+    }
+
     /** If the attacker won a clash against this target recently, use up that opening. */
     public static boolean consumeOpening(ServerPlayer attacker, Entity target) {
         Opening opening = OPENINGS.get(attacker.getUUID());

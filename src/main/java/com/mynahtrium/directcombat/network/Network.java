@@ -26,5 +26,7 @@ public final class Network {
                 (payload, ctx) -> ctx.enqueueWork(() -> ClientPacketHandlers.onClashStart(payload)));
         registrar.playToClient(ClashEndPayload.TYPE, ClashEndPayload.CODEC,
                 (payload, ctx) -> ctx.enqueueWork(() -> ClientPacketHandlers.onClashEnd(payload)));
+        registrar.playToClient(ParryPayload.TYPE, ParryPayload.CODEC,
+                (payload, ctx) -> ctx.enqueueWork(() -> ClientPacketHandlers.onParry(payload)));
     }
 }
