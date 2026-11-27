@@ -4,7 +4,6 @@ import com.mynahtrium.directcombat.combat.ServerCombat;
 import com.mynahtrium.directcombat.combat.WeaponProfile;
 import com.mynahtrium.directcombat.config.DCClientConfig;
 import com.mynahtrium.directcombat.config.DCConfig;
-import com.mynahtrium.directcombat.item.BrokenShieldItem;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import net.minecraft.client.Camera;
 import net.minecraft.client.DeltaTracker;
@@ -63,7 +62,7 @@ public final class CombatHud {
             ItemStack guard = ClientCombat.shieldRaised() ? player.getUseItem() : findShield(player);
             if (!guard.isEmpty()) {
                 boolean raised = ClientCombat.shieldRaised();
-                double coverage = guard.getItem() instanceof BrokenShieldItem ? DCConfig.BROKEN_SHIELD_COVERAGE.get() : DCConfig.SHIELD_COVERAGE.get();
+                double coverage = WeaponProfile.isBrokenShield(guard) ? DCConfig.BROKEN_SHIELD_COVERAGE.get() : DCConfig.SHIELD_COVERAGE.get();
                 int r = (int) Math.round(coverage * half);
                 float[] s = CombatView.boxToScreen(ClientCombat.SHIELD.x, ClientCombat.SHIELD.y);
                 int sx = Math.round(s[0]), sy = Math.round(s[1]);

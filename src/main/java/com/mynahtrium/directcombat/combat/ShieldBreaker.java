@@ -1,6 +1,5 @@
 package com.mynahtrium.directcombat.combat;
 
-import com.mynahtrium.directcombat.item.BrokenShieldItem;
 import com.mynahtrium.directcombat.registry.ModItems;
 import net.minecraft.core.particles.ItemParticleOption;
 import net.minecraft.core.particles.ParticleTypes;
@@ -24,7 +23,7 @@ public final class ShieldBreaker {
         if (!(holder.level() instanceof ServerLevel level)) return;
         ItemStack before = shield.copy();
         ItemStack result;
-        if (shield.getItem() instanceof BrokenShieldItem) {
+        if (WeaponProfile.isBrokenShield(shield)) {
             result = ItemStack.EMPTY;
             level.playSound(null, holder.getX(), holder.getY(), holder.getZ(), SoundEvents.ITEM_BREAK, holderSource(holder), 1.0f, 0.8f);
         } else {

@@ -24,7 +24,6 @@ import net.minecraft.world.entity.ai.attributes.AttributeInstance;
 import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.item.DiggerItem;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -101,9 +100,9 @@ public final class Clash {
     // Queries used by the damage code
     // ------------------------------------------------------------------------------------------
 
-    /** Tools and weapons can clash; shields, bows and bare hands can't. */
+    /** Melee weapons and the configured clash tools can clash; shields, bows and bare hands can't. */
     public static boolean canClash(ItemStack stack) {
-        return WeaponProfile.isMeleeWeapon(stack) || stack.getItem() instanceof DiggerItem;
+        return WeaponProfile.canClash(stack);
     }
 
     @Nullable

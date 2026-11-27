@@ -2,7 +2,6 @@ package com.mynahtrium.directcombat.combat;
 
 import com.mynahtrium.directcombat.DirectCombat;
 import com.mynahtrium.directcombat.config.DCConfig;
-import com.mynahtrium.directcombat.item.BrokenShieldItem;
 import com.mynahtrium.directcombat.network.ArmStatePayload;
 import com.mynahtrium.directcombat.network.CombatFeedbackPayload;
 import com.mynahtrium.directcombat.network.MeleeHitPayload;
@@ -250,7 +249,7 @@ public final class ServerCombat {
         if (shieldHand != null) {
             ItemStack shield = mob.getItemInHand(shieldHand);
             float chance = DCConfig.MOB_SHIELD_BLOCK_CHANCE.get().floatValue() + 0.05f * tier + adapt - hardHit;
-            if (shield.getItem() instanceof BrokenShieldItem) chance *= 0.6f;
+            if (WeaponProfile.isBrokenShield(shield)) chance *= 0.6f;
             if (random.nextFloat() < Mth.clamp(chance, 0f, 0.85f)) {
                 if (WeaponProfile.isAxe(player.getMainHandItem()) && swing.multiplier() >= DCConfig.AXE_PIERCE_SWING.get()) {
                     ShieldBreaker.split(mob, shieldHand, shield);
@@ -270,7 +269,7 @@ public final class ServerCombat {
         }
 
         ItemStack main = mob.getMainHandItem();
-        if (WeaponProfile.isMeleeWeapon(main) || main.getItem() instanceof net.minecraft.world.item.DiggerItem) {
+        if (WeaponProfile.canClash(main)) {
             float chance = DCConfig.MOB_PARRY_CHANCE.get().floatValue() + 0.03f * tier + adapt * 0.75f - hardHit;
             if (random.nextFloat() < Mth.clamp(chance, 0f, 0.6f)) {
                 // Sometimes the parry catches the blade instead of deflecting it.
@@ -321,7 +320,7 @@ public final class ServerCombat {
         if (defender.level().isClientSide || !event.getBlocked()) return;
         ItemStack shield = defender.getUseItem();
         if (!WeaponProfile.isShield(shield)) return;
-        boolean broken = shield.getItem() instanceof BrokenShieldItem;
+        boolean broken = WeaponProfile.isBrokenShield(shield);
         DamageSource source = event.getDamageSource();
 
         // A clash opening goes around any guard.

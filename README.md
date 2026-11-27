@@ -60,7 +60,10 @@ Data-pack tags:
 
 ## Configuration
 
-- `config/directcombat-common.toml`: progression rates, drop chances, shield coverage, block/parry chances, the axe-split threshold, swing damage range, clash timing, disarm chance and opening bonus.
+- `config/directcombat-common.toml`:
+  - `[progression]`, `[combat]`, `[clash]`: tier rates, drop chances, shield coverage, block/parry chances, the axe-split threshold, swing damage, clash timing.
+  - `[equipment]`: every offense and defense tool. This covers what counts as a melee weapon, clash tool, bow, shield, broken shield or shield splitter, plus item weights, material weight multipliers, pierce levels, armor hardness and which armor burns. Entries can be an item id (`minecraft:iron_sword`), a tag (`#minecraft:axes`) or a pattern (`minecraft:netherite_*`). In `entry=value` lists, the first match wins.
+  - `[mobGear]`: weapon and armor pools for each tier (`item=weight`, with armor given as a set prefix like `minecraft:iron`), shield items and chances, skeleton melee and drowned trident chances, axe-only/sword-only mobs, and enchant chances. Which mobs can carry shields is the `directcombat:shield_users` entity tag.
 - `config/directcombat-client.toml`: arm and draw sensitivity, auto stance, combat box size, telegraphs on/off.
 
 ## Code layout

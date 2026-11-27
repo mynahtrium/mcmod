@@ -2,6 +2,9 @@ package com.mynahtrium.directcombat.config;
 
 import net.neoforged.neoforge.common.ModConfigSpec;
 
+import java.util.ArrayList;
+import java.util.List;
+
 /** Server-side rules: mob gear progression and combat balance. */
 public final class DCConfig {
     private static final ModConfigSpec.Builder B = new ModConfigSpec.Builder();
@@ -28,6 +31,39 @@ public final class DCConfig {
     public static final ModConfigSpec.DoubleValue MIN_SWING_DAMAGE;
     public static final ModConfigSpec.DoubleValue MAX_SWING_DAMAGE;
     public static final ModConfigSpec.DoubleValue LEATHER_IGNITE_CHANCE;
+
+    // --- Equipment: what counts as which tool ---
+    public static final ModConfigSpec.ConfigValue<List<? extends String>> MELEE_WEAPONS;
+    public static final ModConfigSpec.ConfigValue<List<? extends String>> CLASH_TOOLS;
+    public static final ModConfigSpec.ConfigValue<List<? extends String>> BOWS;
+    public static final ModConfigSpec.ConfigValue<List<? extends String>> SHIELDS;
+    public static final ModConfigSpec.ConfigValue<List<? extends String>> BROKEN_SHIELDS;
+    public static final ModConfigSpec.ConfigValue<List<? extends String>> SHIELD_SPLITTERS;
+    public static final ModConfigSpec.ConfigValue<List<? extends String>> WEIGHTS;
+    public static final ModConfigSpec.ConfigValue<List<? extends String>> MATERIAL_WEIGHTS;
+    public static final ModConfigSpec.DoubleValue DEFAULT_WEIGHT;
+    public static final ModConfigSpec.DoubleValue EMPTY_HAND_WEIGHT;
+    public static final ModConfigSpec.ConfigValue<List<? extends String>> PIERCE_LEVELS;
+    public static final ModConfigSpec.ConfigValue<List<? extends String>> ARMOR_HARDNESS;
+    public static final ModConfigSpec.IntValue DEFAULT_ARMOR_HARDNESS;
+    public static final ModConfigSpec.ConfigValue<List<? extends String>> FLAMMABLE_ARMOR;
+
+    // --- Mob gear: what mobs are handed ---
+    public static final List<ModConfigSpec.ConfigValue<List<? extends String>>> MOB_WEAPONS = new ArrayList<>();
+    public static final List<ModConfigSpec.ConfigValue<List<? extends String>>> MOB_ARMOR = new ArrayList<>();
+    public static final ModConfigSpec.ConfigValue<List<? extends String>> MOB_SHIELDS;
+    public static final ModConfigSpec.ConfigValue<List<? extends String>> MOB_WEAK_SHIELDS;
+    public static final ModConfigSpec.DoubleValue MOB_SHIELD_CHANCE;
+    public static final ModConfigSpec.DoubleValue MOB_SHIELD_CHANCE_PER_TIER;
+    public static final ModConfigSpec.IntValue MOB_WEAK_SHIELD_MAX_TIER;
+    public static final ModConfigSpec.DoubleValue MOB_WEAK_SHIELD_CHANCE;
+    public static final ModConfigSpec.DoubleValue SKELETON_MELEE_CHANCE;
+    public static final ModConfigSpec.DoubleValue DROWNED_TRIDENT_CHANCE;
+    public static final ModConfigSpec.DoubleValue DROWNED_TRIDENT_CHANCE_PER_TIER;
+    public static final ModConfigSpec.ConfigValue<List<? extends String>> AXE_ONLY_MOBS;
+    public static final ModConfigSpec.ConfigValue<List<? extends String>> SWORD_ONLY_MOBS;
+    public static final ModConfigSpec.DoubleValue ENCHANT_CHANCE;
+    public static final ModConfigSpec.DoubleValue ENCHANT_CHANCE_PER_TIER;
 
     // --- Clashes ---
     public static final ModConfigSpec.DoubleValue CLASH_RADIUS;
@@ -76,6 +112,82 @@ public final class DCConfig {
         CLASH_OPENING_BONUS = B.comment("Damage multiplier of that free hit.").defineInRange("openingBonus", 1.5, 1.0, 10.0);
         CLASH_COOLDOWN_TICKS = B.comment("Ticks before the same fighter can clash again.").defineInRange("cooldownTicks", 30, 0, 1200);
         B.pop();
+    }
+
+    static {
+        B.comment("Which items are which kind of tool, and their physical properties.",
+                "Item entries: an id (minecraft:iron_sword), a tag (#minecraft:axes) or a pattern (minecraft:netherite_*).",
+                "Lists of entry=value use the first entry that matches.").push("equipment");
+        MELEE_WEAPONS = list("meleeWeapons", "Weapons that trigger combat stance and can parry.",
+                List.of("#minecraft:swords", "#minecraft:axes", "#c:tools/spear", "#c:tools/mace", "#c:tools/melee_weapon"));
+        CLASH_TOOLS = list("clashTools", "Tools that can lock blades in a clash, in addition to melee weapons.",
+                List.of("#minecraft:pickaxes", "#minecraft:shovels", "#minecraft:hoes"));
+        BOWS = list("bows", "Bows that use the pull-back draw. They must behave like the vanilla bow.", List.of("#c:tools/bow"));
+        SHIELDS = list("shields", "Shields that block directionally (they must also be able to block in vanilla).", List.of("#c:tools/shield"));
+        BROKEN_SHIELDS = list("brokenShields", "Shields that count as broken: smaller cover, faster, knock the holder back.", List.of("directcombat:broken_shield"));
+        SHIELD_SPLITTERS = list("shieldSplitters", "Tools that split shields with a hard hit.", List.of("#minecraft:axes"));
+        WEIGHTS = valuedList("weights", "Base weight of held items. 1.0 is a sword. Heavier moves slower and hits harder.",
+                List.of("#c:tools/mace=1.9", "#minecraft:axes=1.45", "#c:tools/spear=1.3", "#minecraft:pickaxes=1.25",
+                        "#minecraft:swords=1.0", "#minecraft:shovels=0.95", "#minecraft:hoes=0.85",
+                        "directcombat:broken_shield=0.65", "#c:tools/shield=1.2", "#c:tools/bow=0.9", "#c:tools/crossbow=0.9"));
+        MATERIAL_WEIGHTS = valuedList("materialWeights", "Multiplier on the base weight by material.",
+                List.of("minecraft:wooden_*=0.8", "minecraft:stone_*=1.1", "minecraft:golden_*=0.9",
+                        "minecraft:diamond_*=1.05", "minecraft:netherite_*=1.2"));
+        DEFAULT_WEIGHT = B.comment("Weight of any other held item.").defineInRange("defaultWeight", 0.75, 0.05, 20.0);
+        EMPTY_HAND_WEIGHT = B.defineInRange("emptyHandWeight", 0.6, 0.05, 20.0);
+        PIERCE_LEVELS = valuedList("pierceLevels", "How much armor a weapon (or the launcher of a projectile) punches through.",
+                "It ignores every armor piece whose hardness is at or below this level.",
+                List.of("#minecraft:pickaxes=2", "#c:tools/spear=2", "#c:tools/crossbow=2", "#minecraft:swords=1", "#minecraft:axes=1"));
+        ARMOR_HARDNESS = idNumberList("armorHardness", "Hardness of armor materials, by armor material id.",
+                List.of("minecraft:leather=1", "minecraft:gold=1", "minecraft:chain=2", "minecraft:turtle=2",
+                        "minecraft:iron=3", "minecraft:diamond=4", "minecraft:armadillo=4", "minecraft:netherite=5"));
+        DEFAULT_ARMOR_HARDNESS = B.comment("Hardness of armor materials not listed above.").defineInRange("defaultArmorHardness", 3, 0, 100);
+        FLAMMABLE_ARMOR = B.comment("Armor material ids that catch fire.")
+                .defineListAllowEmpty("flammableArmor", List.of("minecraft:leather"), () -> "minecraft:leather",
+                        o -> o instanceof String str && net.minecraft.resources.ResourceLocation.tryParse(str) != null);
+        B.pop();
+
+        B.comment("What mobs are handed when they spawn. Pools are item=weight; higher weight is picked more often.").push("mobGear");
+        List<List<String>> weapons = DefaultGear.weapons();
+        List<List<String>> armor = DefaultGear.armor();
+        for (int t = 0; t <= 5; t++) {
+            MOB_WEAPONS.add(B.comment("Weapons for tier " + t + " mobs.")
+                    .defineListAllowEmpty("tier" + t + "Weapons", weapons.get(t), () -> "minecraft:wooden_sword=1", ItemRules::validIdNumber));
+            MOB_ARMOR.add(B.comment("Armor sets for tier " + t + " mobs: an item id prefix (minecraft:iron gives minecraft:iron_helmet, ...) = weight.")
+                    .defineListAllowEmpty("tier" + t + "Armor", armor.get(t), () -> "minecraft:leather=1", ItemRules::validIdNumber));
+        }
+        MOB_SHIELDS = B.comment("Shields mobs carry.").defineListAllowEmpty("shields", List.of("minecraft:shield=1"), () -> "minecraft:shield=1", ItemRules::validIdNumber);
+        MOB_WEAK_SHIELDS = B.comment("Shields low-tier mobs sometimes carry instead.").defineListAllowEmpty("weakShields", List.of("directcombat:broken_shield=1"), () -> "directcombat:broken_shield=1", ItemRules::validIdNumber);
+        MOB_SHIELD_CHANCE = B.comment("Chance a shield-using mob gets a shield (mobs in the directcombat:shield_users entity tag).").defineInRange("shieldChance", 0.08, 0.0, 1.0);
+        MOB_SHIELD_CHANCE_PER_TIER = B.defineInRange("shieldChancePerTier", 0.06, 0.0, 1.0);
+        MOB_WEAK_SHIELD_MAX_TIER = B.comment("Highest tier that can get a weak shield.").defineInRange("weakShieldMaxTier", 1, -1, 5);
+        MOB_WEAK_SHIELD_CHANCE = B.defineInRange("weakShieldChance", 0.35, 0.0, 1.0);
+        SKELETON_MELEE_CHANCE = B.comment("Chance a skeleton trades its bow for a melee weapon.").defineInRange("skeletonMeleeChance", 0.25, 0.0, 1.0);
+        DROWNED_TRIDENT_CHANCE = B.comment("Chance an unarmed drowned gets a trident.").defineInRange("drownedTridentChance", 0.08, 0.0, 1.0);
+        DROWNED_TRIDENT_CHANCE_PER_TIER = B.defineInRange("drownedTridentChancePerTier", 0.03, 0.0, 1.0);
+        AXE_ONLY_MOBS = B.comment("Entity types that only take axes from the weapon pool (if the pool has any).")
+                .defineListAllowEmpty("axeOnlyMobs", List.of("minecraft:vindicator", "minecraft:piglin_brute"), () -> "minecraft:vindicator", o -> o instanceof String);
+        SWORD_ONLY_MOBS = B.comment("Entity types that only take swords from the weapon pool (if the pool has any).")
+                .defineListAllowEmpty("swordOnlyMobs", List.of("minecraft:vex"), () -> "minecraft:vex", o -> o instanceof String);
+        ENCHANT_CHANCE = B.comment("Chance each piece of gear is enchanted.").defineInRange("enchantChance", 0.04, 0.0, 1.0);
+        ENCHANT_CHANCE_PER_TIER = B.defineInRange("enchantChancePerTier", 0.08, 0.0, 1.0);
+        B.pop();
+    }
+
+    private static ModConfigSpec.ConfigValue<List<? extends String>> list(String name, String comment, List<String> defaults) {
+        return B.comment(comment).defineListAllowEmpty(name, defaults, () -> "minecraft:stick", ItemRules::validItemEntry);
+    }
+
+    private static ModConfigSpec.ConfigValue<List<? extends String>> valuedList(String name, String comment, List<String> defaults) {
+        return B.comment(comment).defineListAllowEmpty(name, defaults, () -> "minecraft:stick=1", ItemRules::validValuedEntry);
+    }
+
+    private static ModConfigSpec.ConfigValue<List<? extends String>> valuedList(String name, String comment, String comment2, List<String> defaults) {
+        return B.comment(comment, comment2).defineListAllowEmpty(name, defaults, () -> "minecraft:stick=1", ItemRules::validValuedEntry);
+    }
+
+    private static ModConfigSpec.ConfigValue<List<? extends String>> idNumberList(String name, String comment, List<String> defaults) {
+        return B.comment(comment).defineListAllowEmpty(name, defaults, () -> "minecraft:leather=1", ItemRules::validIdNumber);
     }
 
     public static final ModConfigSpec SPEC = B.build();
