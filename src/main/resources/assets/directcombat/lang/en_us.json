@@ -11,5 +11,11 @@
   "message.directcombat.your_shield_split": "Your shield split in half!",
   "message.directcombat.you_split_shield": "You split their shield!",
   "hud.directcombat.hold_both": "Hold left click too, then pull the mouse back",
-  "hud.directcombat.pull_back": "Pull the mouse back to draw"
+  "hud.directcombat.pull_back": "Pull the mouse back to draw",
+  "message.directcombat.clash": "Clash! Push the way the arrow points",
+  "message.directcombat.clash_won": "You won the clash! Strike now",
+  "message.directcombat.clash_disarm": "Disarmed! Strike now",
+  "message.directcombat.clash_lost": "You lost the clash!",
+  "message.directcombat.clash_draw": "The blades slide apart",
+  "hud.directcombat.clash": "CLASH"
 }

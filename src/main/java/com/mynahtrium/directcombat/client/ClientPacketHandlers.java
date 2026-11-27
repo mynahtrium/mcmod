@@ -1,5 +1,7 @@
 package com.mynahtrium.directcombat.client;
 
+import com.mynahtrium.directcombat.network.ClashEndPayload;
+import com.mynahtrium.directcombat.network.ClashStartPayload;
 import com.mynahtrium.directcombat.network.CombatFeedbackPayload;
 import com.mynahtrium.directcombat.network.StrikeTelegraphPayload;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
@@ -45,6 +47,15 @@ public final class ClientPacketHandlers {
             case YOU_SPLIT_SHIELD -> "message.directcombat.you_split_shield";
         };
         if (key != null) mc.player.displayClientMessage(Component.translatable(key), true);
+    }
+
+    public static void onClashStart(ClashStartPayload payload) {
+        TELEGRAPHS.remove(payload.opponentId());
+        ClientClash.onStart(payload);
+    }
+
+    public static void onClashEnd(ClashEndPayload payload) {
+        ClientClash.onEnd(payload);
     }
 
     public static void clear() {

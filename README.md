@@ -28,6 +28,16 @@ The crosshair becomes a square **combat box**. Holding a button hands the mouse 
 - **Weight and physics.** The item follows your mouse on a spring. Heavy items (axe, mace, netherite) lag, overshoot and hit harder at the same speed. Damage scales with momentum (speed × weight), from 0.3× for a weak swing to 1.75× for a hard one. The vanilla attack cooldown still applies.
 - **Mobs defend.** Geared mobs with a shield can block hits from the front. Mobs with a weapon can parry. Both get better at higher tiers, and also when you repeat the same swing direction on the same mob. A blocked or parried hit bounces your weapon back, and the mob counter-attacks soon after.
 - **Strike telegraphs.** A red diamond in the combat box shows where a mob's next strike will land. Orange means a counter-attack. Hold your shield over it to block, or sweep your weapon through it to parry.
+- **Clashes.** Weapons that meet lock together and start a quick-time event. That happens when:
+  - your swing lands where a mob's strike is coming from;
+  - you hold your weapon still in the path of a strike (sweeping it through fast is a parry instead);
+  - a mob's parry catches your blade (sometimes);
+  - two players' weapons meet.
+
+  An arrow appears in the combat box. Push the mouse that way before the timer runs out, while your opponent shoves your weapon back. Pushing the wrong way fails. Higher-tier mobs mean more pushes (up to 3) and less time, and heavier enemy weapons push back harder. Neither fighter can hurt the other while locked.
+  - **Win:** the opponent is staggered and you get an opening. Your next hit within 2 seconds deals 1.5× and can't be blocked or parried. A flawless win can knock the weapon out of a mob's hand.
+  - **Lose:** you're thrown back and the mob counter-attacks.
+  - **PvP:** both players get their own arrows, and the first to finish wins.
 - **Shields block directionally.** A block only works if the incoming strike falls inside the shield's square.
 - **Axes split shields.** A hard axe hit (players) or an unlucky one (mobs, 30%) splits a shield. It becomes a **Broken Shield**, a **Shield Fragment** drops on the ground, and 25% of the hit gets through. A broken shield split again is destroyed.
 - **Broken shields** cover less area, move faster and slow you down less while blocking. Each block knocks you back a little. Put one in a crafting grid with a Shield Fragment to get a full shield back, with its banner and enchantments kept.
@@ -50,16 +60,18 @@ Data-pack tags:
 
 ## Configuration
 
-- `config/directcombat-common.toml`: progression rates, drop chances, shield coverage, block/parry chances, the axe-split threshold, swing damage range.
+- `config/directcombat-common.toml`: progression rates, drop chances, shield coverage, block/parry chances, the axe-split threshold, swing damage range, clash timing, disarm chance and opening bonus.
 - `config/directcombat-client.toml`: arm and draw sensitivity, auto stance, combat box size, telegraphs on/off.
 
 ## Code layout
 
 | Path | Contents |
 |---|---|
+| `combat/Clash` | Weapon locks and the clash QTE (server side) |
 | `combat/ServerCombat` | Damage, blocks, parries, counters, shield coverage, axe splitting, bow draw, piercing, burning leather |
 | `combat/WeaponProfile` | Item weight, pierce level, armor hardness |
 | `progression/MobGear` | Tier calculation and equipment tables |
 | `client/ClientCombat`, `client/Arm` | Mouse-driven arm physics and swing hit detection |
+| `client/ClientClash` | Clash QTE input (client side) |
 | `client/CombatHud` | Crosshair replacement |
 | `mixin/` | Mouse capture, first-person arm offset, broken-shield walk speed |

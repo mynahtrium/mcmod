@@ -28,6 +28,16 @@ public final class DCConfig {
     public static final ModConfigSpec.DoubleValue MAX_SWING_DAMAGE;
     public static final ModConfigSpec.DoubleValue LEATHER_IGNITE_CHANCE;
 
+    // --- Clashes ---
+    public static final ModConfigSpec.DoubleValue CLASH_RADIUS;
+    public static final ModConfigSpec.DoubleValue CLASH_STEP_SECONDS;
+    public static final ModConfigSpec.DoubleValue CLASH_MIN_STEP_SECONDS;
+    public static final ModConfigSpec.DoubleValue CLASH_FROM_PARRY_CHANCE;
+    public static final ModConfigSpec.DoubleValue CLASH_DISARM_CHANCE;
+    public static final ModConfigSpec.IntValue CLASH_OPENING_TICKS;
+    public static final ModConfigSpec.DoubleValue CLASH_OPENING_BONUS;
+    public static final ModConfigSpec.IntValue CLASH_COOLDOWN_TICKS;
+
     static {
         B.comment("How mob equipment improves. A mob's tier is the sum of three slow-growing parts:",
                 "distance from world spawn, world age in days, and the nearest player's advancement count.").push("progression");
@@ -52,6 +62,17 @@ public final class DCConfig {
         MIN_SWING_DAMAGE = B.comment("Damage multiplier of the weakest swing that still connects.").defineInRange("minSwingDamage", 0.30, 0.0, 10.0);
         MAX_SWING_DAMAGE = B.comment("Damage multiplier cap for the hardest swing.").defineInRange("maxSwingDamage", 1.75, 0.1, 10.0);
         LEATHER_IGNITE_CHANCE = B.comment("Per-piece chance that burning leather armor catches and keeps you burning.").defineInRange("leatherIgniteChance", 0.35, 0.0, 1.0);
+        B.pop();
+
+        B.comment("Clashes: when two weapons meet, both lock and a quick-time event decides who wins.").push("clash");
+        CLASH_RADIUS = B.comment("How close (combat-box units) two weapons must meet to lock.").defineInRange("radius", 0.35, 0.0, 3.0);
+        CLASH_STEP_SECONDS = B.comment("Time for each push against an equal opponent.").defineInRange("stepSeconds", 1.0, 0.1, 10.0);
+        CLASH_MIN_STEP_SECONDS = B.comment("Shortest a push window can get against strong mobs.").defineInRange("minStepSeconds", 0.4, 0.05, 10.0);
+        CLASH_FROM_PARRY_CHANCE = B.comment("Chance that a mob's parry turns into a clash instead.").defineInRange("fromParryChance", 0.35, 0.0, 1.0);
+        CLASH_DISARM_CHANCE = B.comment("Chance a flawless clash win knocks the weapon out of a mob's hand.").defineInRange("disarmChance", 0.5, 0.0, 1.0);
+        CLASH_OPENING_TICKS = B.comment("How long the winner has a free, unblockable hit.").defineInRange("openingTicks", 40, 0, 400);
+        CLASH_OPENING_BONUS = B.comment("Damage multiplier of that free hit.").defineInRange("openingBonus", 1.5, 1.0, 10.0);
+        CLASH_COOLDOWN_TICKS = B.comment("Ticks before the same fighter can clash again.").defineInRange("cooldownTicks", 30, 0, 1200);
         B.pop();
     }
 

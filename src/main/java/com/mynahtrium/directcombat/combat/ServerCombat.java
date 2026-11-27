@@ -138,19 +138,35 @@ public final class ServerCombat {
         boolean melee = direct != null && direct == attacker && direct instanceof LivingEntity
                 && !source.is(DamageTypeTags.IS_PROJECTILE) && !source.is(DamageTypeTags.IS_EXPLOSION);
 
-        // 1. A player's hit is as strong as their swing.
-        Swing swing = melee && attacker instanceof ServerPlayer sp ? ACTIVE_SWING.get(sp.getUUID()) : null;
-        if (swing != null) event.setAmount(event.getAmount() * swing.multiplier());
-
-        // 2. Geared mobs block with shields and parry with weapons.
-        if (swing != null && target instanceof Mob mob && MobGear.canWearGear(mob)
-                && mobDefends(event, mob, (ServerPlayer) attacker, swing)) {
+        // 0. Locked in a clash: the two can't hurt each other until it is decided.
+        if (attacker != null && Clash.areLocked(attacker, target)) {
+            event.setCanceled(true);
             return;
         }
 
-        // 3. Players parry by sweeping their weapon through the incoming strike.
-        if (melee && target instanceof ServerPlayer defender && playerParries(event, defender, (LivingEntity) attacker)) {
-            return;
+        // 1. A player's hit is as strong as their swing; a won clash leaves an opening.
+        Swing swing = melee && attacker instanceof ServerPlayer sp ? ACTIVE_SWING.get(sp.getUUID()) : null;
+        boolean opening = false;
+        if (swing != null) {
+            float multiplier = swing.multiplier();
+            if (Clash.consumeOpening((ServerPlayer) attacker, target)) {
+                multiplier *= DCConfig.CLASH_OPENING_BONUS.get().floatValue();
+                opening = true;
+            }
+            event.setAmount(event.getAmount() * multiplier);
+        }
+
+        // 2. Blades meet, or geared mobs block with shields and parry with weapons.
+        if (swing != null && !opening && target instanceof Mob mob && MobGear.canWearGear(mob)) {
+            if (clashWithMob(event, mob, (ServerPlayer) attacker, swing)) return;
+            if (mobDefends(event, mob, (ServerPlayer) attacker, swing)) return;
+        }
+
+        // 3. Players clash by holding their weapon in the incoming strike's path,
+        //    or parry by sweeping it through fast.
+        if (melee && !opening && target instanceof ServerPlayer defender) {
+            if (clashWithPlayer(event, defender, (LivingEntity) attacker)) return;
+            if (playerParries(event, defender, (LivingEntity) attacker)) return;
         }
 
         // 4. Some weapons punch through weak armor.
@@ -168,6 +184,42 @@ public final class ServerCombat {
         if (melee && attacker instanceof Mob mob && target instanceof ServerPlayer player) {
             schedule(1, () -> newStrike(mob, player));
         }
+    }
+
+    /** The player's swing landed right where the mob's weapon is coming from: the blades lock. */
+    private static boolean clashWithMob(LivingIncomingDamageEvent event, Mob mob, ServerPlayer player, Swing swing) {
+        if (!Clash.canClash(player.getMainHandItem()) || !Clash.canClash(mob.getMainHandItem())) return false;
+        if (!facing(mob, player, 0.3)) return false;
+        Strike strike = STRIKES.get(mob);
+        if (strike == null || !strike.target().equals(player.getUUID())) return false;
+        if (Mth.length(swing.tipX() - strike.x(), swing.tipY() - strike.y()) > DCConfig.CLASH_RADIUS.get()) return false;
+        if (!Clash.start(player, mob, (swing.tipX() + strike.x()) / 2f, (swing.tipY() + strike.y()) / 2f)) return false;
+        event.setCanceled(true);
+        return true;
+    }
+
+    /**
+     * The defender's weapon is in the path of the incoming strike. Against a player that is always a
+     * clash; against a mob only when the weapon is held steady (sweeping it through fast is a parry).
+     */
+    private static boolean clashWithPlayer(LivingIncomingDamageEvent event, ServerPlayer defender, LivingEntity attacker) {
+        ArmStatePayload arm = ARMS.get(defender.getUUID());
+        if (arm == null || !arm.stance() || !arm.attacking()) return false;
+        if (!Clash.canClash(defender.getMainHandItem()) || !Clash.canClash(attacker.getMainHandItem())) return false;
+        if (!(attacker instanceof ServerPlayer) && arm.weaponSpeed() >= MIN_SWING_SPEED) return false;
+        if (!facing(defender, attacker, 0.0)) return false;
+        float[] strike = attackPosition(defender, event.getSource());
+        if (Mth.length(arm.weaponX() - strike[0], arm.weaponY() - strike[1]) > DCConfig.CLASH_RADIUS.get()) return false;
+        if (!Clash.start(defender, attacker, (arm.weaponX() + strike[0]) / 2f, (arm.weaponY() + strike[1]) / 2f)) return false;
+        event.setCanceled(true);
+        return true;
+    }
+
+    /** Is {@code looker} facing {@code other}? {@code minDot} is the cosine of the allowed angle. */
+    private static boolean facing(LivingEntity looker, Entity other, double minDot) {
+        Vec3 look = looker.getViewVector(1f).multiply(1, 0, 1).normalize();
+        Vec3 to = other.position().subtract(looker.position()).multiply(1, 0, 1).normalize();
+        return look.dot(to) >= minDot;
     }
 
     private static boolean mobDefends(LivingIncomingDamageEvent event, Mob mob, ServerPlayer player, Swing swing) {
@@ -215,6 +267,12 @@ public final class ServerCombat {
         if (WeaponProfile.isMeleeWeapon(main) || main.getItem() instanceof net.minecraft.world.item.DiggerItem) {
             float chance = DCConfig.MOB_PARRY_CHANCE.get().floatValue() + 0.03f * tier + adapt * 0.75f - hardHit;
             if (random.nextFloat() < Mth.clamp(chance, 0f, 0.6f)) {
+                // Sometimes the parry catches the blade instead of deflecting it.
+                if (Clash.canClash(player.getMainHandItem()) && random.nextFloat() < DCConfig.CLASH_FROM_PARRY_CHANCE.get()
+                        && Clash.start(player, mob, swing.tipX(), swing.tipY())) {
+                    event.setCanceled(true);
+                    return true;
+                }
                 event.setCanceled(true);
                 main.hurtAndBreak(1, mob, EquipmentSlot.MAINHAND);
                 clang(mob.level(), mob.getX(), mob.getEyeY() - 0.3, mob.getZ());
@@ -376,6 +434,7 @@ public final class ServerCombat {
     }
 
     private static void trackStrike(Mob mob) {
+        if (Clash.inClash(mob)) return;
         if (holdsRanged(mob)) {
             STRIKES.remove(mob);
             return;
@@ -413,11 +472,11 @@ public final class ServerCombat {
         PacketDistributor.sendToPlayer(player, new StrikeTelegraphPayload(mob.getId(), x, y, counter));
     }
 
-    private static void counterAttack(Mob mob, ServerPlayer player) {
+    static void counterAttack(Mob mob, ServerPlayer player) {
         if (holdsRanged(mob) || !mob.getAttributes().hasAttribute(Attributes.ATTACK_DAMAGE)) return;
         sendStrike(mob, player, true);
         schedule(DCConfig.MOB_COUNTER_DELAY.get(), () -> {
-            if (mob.isAlive() && player.isAlive() && !player.isRemoved() && mob.level() == player.level()
+            if (mob.isAlive() && player.isAlive() && !player.isRemoved() && mob.level() == player.level() && !Clash.inClash(mob)
                     && mob.distanceToSqr(player) < 3.3 * 3.3 && mob.hasLineOfSight(player)) {
                 mob.getLookControl().setLookAt(player);
                 mob.swing(InteractionHand.MAIN_HAND);

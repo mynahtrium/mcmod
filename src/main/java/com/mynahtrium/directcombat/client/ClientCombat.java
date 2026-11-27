@@ -79,7 +79,7 @@ public final class ClientCombat {
     }
 
     public static boolean hudActive() {
-        return inStance() || shieldRaised() || bowDrawing();
+        return inStance() || shieldRaised() || bowDrawing() || ClientClash.active();
     }
 
     // --- Mouse --------------------------------------------------------------------------------
@@ -94,6 +94,12 @@ public final class ClientCombat {
         double scale = DCClientConfig.ARM_SENSITIVITY.get() / TURN_UNITS_PER_BOX;
         double ux = yaw * scale;
         double uy = -pitch * scale; // box +y is up; positive pitch is the mouse moving down
+
+        if (ClientClash.active()) {
+            // Blades locked: the mouse belongs to the weapon until the clash is decided.
+            ClientClash.push(ux, uy);
+            return;
+        }
 
         if (bowDrawing()) {
             // Both buttons held: pulling the mouse back draws the string. Sideways still aims.
@@ -125,6 +131,13 @@ public final class ClientCombat {
         Minecraft mc = Minecraft.getInstance();
         LocalPlayer p = mc.player;
         if (p == null || mc.isPaused()) return;
+
+        if (ClientClash.active()) {
+            WEAPON.step(dt, WeaponProfile.weight(p.getMainHandItem()), true);
+            ClientClash.onFrame(dt);
+            swingActive = false;
+            return;
+        }
 
         boolean weapon = weaponHeld();
         boolean shield = shieldRaised();
@@ -210,6 +223,7 @@ public final class ClientCombat {
         swingActive = false;
         lastSent = null;
         HIT_THIS_SWING.clear();
+        ClientClash.clear();
     }
 
     // --- First-person rendering ---------------------------------------------------------------
@@ -217,7 +231,7 @@ public final class ClientCombat {
     /** Moves the held items to where the arms are in the combat box. Applied inside the hand's own pose. */
     public static void applyHandTransform(AbstractClientPlayer player, InteractionHand hand, ItemStack stack, PoseStack pose) {
         if (player != Minecraft.getInstance().player) return;
-        if (hand == InteractionHand.MAIN_HAND && inStance() && !bowDrawing() && !WeaponProfile.isShield(stack)) {
+        if (hand == InteractionHand.MAIN_HAND && (inStance() || ClientClash.active()) && !bowDrawing() && !WeaponProfile.isShield(stack)) {
             pose.translate((WEAPON.x - WEAPON.restX) * 0.32f, (WEAPON.y - WEAPON.restY) * 0.26f, 0f);
             pose.mulPose(Axis.ZP.rotationDegrees(Mth.clamp(-WEAPON.vx * 2.2f, -40f, 40f)));
             pose.mulPose(Axis.XP.rotationDegrees(Mth.clamp(WEAPON.vy * 2.0f, -35f, 35f)));

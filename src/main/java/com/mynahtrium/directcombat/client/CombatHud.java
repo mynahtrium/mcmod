@@ -42,6 +42,10 @@ public final class CombatHud {
         corners(g, cx - half, cy - half, cx + half, cy + half, 6, 0x40FFFFFF);
         g.fill(cx, cy, cx + 1, cy + 1, 0x90FFFFFF);
 
+        if (ClientClash.active()) {
+            renderClash(g, mc, cx, cy, half);
+            return;
+        }
         if (ClientCombat.bowDrawing()) {
             renderBow(g, mc, player, partial, cx, cy, half);
         } else {
@@ -92,6 +96,38 @@ public final class CombatHud {
         if (draw < 0.08f) {
             Component hint = Component.translatable(mc.options.keyAttack.isDown() ? "hud.directcombat.pull_back" : "hud.directcombat.hold_both");
             g.drawCenteredString(mc.font, hint, cx, cy + half + 6, 0xFFE0E0E0);
+        }
+    }
+
+    private static void renderClash(GuiGraphics g, Minecraft mc, int cx, int cy, int half) {
+        float[] tip = CombatView.boxToScreen(ClientCombat.WEAPON.x, ClientCombat.WEAPON.y);
+        cross(g, Math.round(tip[0]), Math.round(tip[1]), 5, 0xFFFFB040);
+        g.drawCenteredString(mc.font, Component.translatable("hud.directcombat.clash"), cx, cy - half - 12, 0xFFFFB040);
+
+        float[] dir = ClientClash.currentDirection();
+        if (dir != null) {
+            // Arrow from the centre: brightens as the push gets there.
+            int len = Math.round(half * 0.55f);
+            float progress = ClientClash.pushProgress();
+            for (int i = 0; i <= len; i += 2) {
+                int x = cx + Math.round(dir[0] * i), y = cy - Math.round(dir[1] * i);
+                boolean reached = i <= len * progress;
+                g.fill(x - 1, y - 1, x + 2, y + 2, reached ? 0xFFFFE080 : 0xA0FFFFFF);
+            }
+            diamond(g, cx + Math.round(dir[0] * len), cy - Math.round(dir[1] * len), 5, 0xFFFFB040);
+
+            // Time left for this push.
+            int w = half * 2, left = cx - half, y = cy + half + 6;
+            float time = ClientClash.timeLeft();
+            g.fill(left, y, left + w, y + 3, 0x80000000);
+            g.fill(left, y, left + Math.round(w * time), y + 3, time > 0.4f ? 0xFFFFE080 : 0xFFFF4030);
+        }
+        // One pip per push.
+        int n = ClientClash.steps();
+        for (int i = 0; i < n; i++) {
+            int x = cx - (n - 1) * 5 + i * 10, y = cy + half + 14;
+            int color = i < ClientClash.step() ? 0xFFFFE080 : i == ClientClash.step() ? 0xFFFFFFFF : 0x60FFFFFF;
+            g.fill(x - 2, y - 2, x + 2, y + 2, color);
         }
     }
 
