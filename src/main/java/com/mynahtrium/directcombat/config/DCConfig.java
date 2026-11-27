@@ -23,6 +23,7 @@ public final class DCConfig {
     public static final ModConfigSpec.DoubleValue MOB_PARRY_CHANCE;
     public static final ModConfigSpec.DoubleValue MOB_ADAPT_BONUS;
     public static final ModConfigSpec.IntValue MOB_COUNTER_DELAY;
+    public static final ModConfigSpec.IntValue MOB_GUARD_TICKS;
     public static final ModConfigSpec.DoubleValue PLAYER_PARRY_RADIUS;
     public static final ModConfigSpec.DoubleValue MIN_SWING_DAMAGE;
     public static final ModConfigSpec.DoubleValue MAX_SWING_DAMAGE;
@@ -58,6 +59,7 @@ public final class DCConfig {
         MOB_PARRY_CHANCE = B.comment("Base chance for a mob holding a melee weapon to parry. Grows with mob tier.").defineInRange("mobParryChance", 0.07, 0.0, 1.0);
         MOB_ADAPT_BONUS = B.comment("Extra block/parry chance when you repeat the same swing direction on the same mob.").defineInRange("mobAdaptBonus", 0.20, 0.0, 1.0);
         MOB_COUNTER_DELAY = B.comment("Ticks between a mob blocking you and its counterattack.").defineInRange("mobCounterDelay", 10, 1, 100);
+        MOB_GUARD_TICKS = B.comment("Ticks a mob keeps its shield raised after blocking. While raised it also blocks hits from the front.").defineInRange("mobGuardTicks", 16, 0, 200);
         PLAYER_PARRY_RADIUS = B.comment("How close your moving weapon must be to an incoming strike to parry it.").defineInRange("playerParryRadius", 0.38, 0.0, 3.0);
         MIN_SWING_DAMAGE = B.comment("Damage multiplier of the weakest swing that still connects.").defineInRange("minSwingDamage", 0.30, 0.0, 10.0);
         MAX_SWING_DAMAGE = B.comment("Damage multiplier cap for the hardest swing.").defineInRange("maxSwingDamage", 1.75, 0.1, 10.0);

@@ -26,7 +26,7 @@ The crosshair becomes a square **combat box**. Holding a button hands the mouse 
 | Bow: hold **RMB + LMB**, pull mouse **back** | Draws the string. Moving sideways still aims. Once fully drawn, the mouse aims normally. Release either button to shoot. The crosshair shows where the arrow will land. |
 
 - **Weight and physics.** The item follows your mouse on a spring. Heavy items (axe, mace, netherite) lag, overshoot and hit harder at the same speed. Damage scales with momentum (speed × weight), from 0.3× for a weak swing to 1.75× for a hard one. The vanilla attack cooldown still applies.
-- **Mobs defend.** Geared mobs with a shield can block hits from the front. Mobs with a weapon can parry. Both get better at higher tiers, and also when you repeat the same swing direction on the same mob. A blocked or parried hit bounces your weapon back, and the mob counter-attacks soon after.
+- **Mobs defend.** Geared mobs with a shield can block hits from the front. When they do, they visibly raise the shield and keep it up for a moment (about 0.8 s). While it's up it stops anything from the front, so wait it out, hit from the side, or split it with an axe. Mobs with a weapon can parry. Both get better at higher tiers, and also when you repeat the same swing direction on the same mob. A blocked or parried hit bounces your weapon back, and the mob counter-attacks soon after.
 - **Strike telegraphs.** A red diamond in the combat box shows where a mob's next strike will land. Orange means a counter-attack. Hold your shield over it to block, or sweep your weapon through it to parry.
 - **Clashes.** Weapons that meet lock together and start a quick-time event. That happens when:
   - your swing lands where a mob's strike is coming from;
@@ -74,4 +74,5 @@ Data-pack tags:
 | `client/ClientCombat`, `client/Arm` | Mouse-driven arm physics and swing hit detection |
 | `client/ClientClash` | Clash QTE input (client side) |
 | `client/CombatHud` | Crosshair replacement |
-| `mixin/` | Mouse capture, first-person arm offset, broken-shield walk speed |
+| `client/MobGuardPose` | Raised-shield arm pose for mobs |
+| `mixin/` | Mouse capture, first-person arm offset, broken-shield walk speed, mob shield pose |

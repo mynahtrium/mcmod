@@ -73,6 +73,10 @@ public final class ServerCombat {
     private static final Map<Mob, Strike> STRIKES = new WeakHashMap<>();
     /** The last swing direction each mob was hit with, so it can learn repeated swings. */
     private static final Map<Mob, float[]> LAST_SWING_DIR = new WeakHashMap<>();
+    /** Server tick until which each mob keeps its shield up. */
+    private static final Map<Mob, Long> GUARD_UNTIL = new WeakHashMap<>();
+    /** Players whose current hit is a clash opening: it can't be blocked. */
+    private static final Set<UUID> OPENING_HITS = new HashSet<>();
     private static final List<Task> TASKS = new ArrayList<>();
     private static long serverTicks;
 
@@ -113,6 +117,7 @@ public final class ServerCombat {
             player.attack(target);
         } finally {
             ACTIVE_SWING.remove(id);
+            OPENING_HITS.remove(id);
         }
         player.resetLastActionTime();
     }
@@ -152,6 +157,7 @@ public final class ServerCombat {
             if (Clash.consumeOpening((ServerPlayer) attacker, target)) {
                 multiplier *= DCConfig.CLASH_OPENING_BONUS.get().floatValue();
                 opening = true;
+                OPENING_HITS.add(attacker.getUUID());
             }
             event.setAmount(event.getAmount() * multiplier);
         }
@@ -255,7 +261,7 @@ public final class ServerCombat {
                 event.setCanceled(true);
                 shield.hurtAndBreak(Math.max(1, Mth.floor(event.getAmount())), mob, LivingEntity.getSlotForHand(shieldHand));
                 mob.level().playSound(null, mob.getX(), mob.getY(), mob.getZ(), SoundEvents.SHIELD_BLOCK, SoundSource.HOSTILE, 1f, 0.9f + random.nextFloat() * 0.2f);
-                mob.swing(shieldHand);
+                raiseGuard(mob, shieldHand);
                 recoil(player, mob, 0.35);
                 feedback(player, CombatFeedbackPayload.Kind.MOB_BLOCKED, mob);
                 counterAttack(mob, player);
@@ -318,6 +324,12 @@ public final class ServerCombat {
         boolean broken = shield.getItem() instanceof BrokenShieldItem;
         DamageSource source = event.getDamageSource();
 
+        // A clash opening goes around any guard.
+        if (source.getDirectEntity() instanceof ServerPlayer hitter && OPENING_HITS.contains(hitter.getUUID())) {
+            event.setBlocked(false);
+            return;
+        }
+
         // The shield only covers the part of the combat box it is held over.
         if (defender instanceof ServerPlayer player) {
             ArmStatePayload arm = ARMS.getOrDefault(player.getUUID(), ArmStatePayload.IDLE);
@@ -354,6 +366,33 @@ public final class ServerCombat {
             recoil(defender, attacker, 0.3);
         }
         if (defender instanceof ServerPlayer p) feedback(p, CombatFeedbackPayload.Kind.YOU_BLOCKED, direct);
+        // A mob with its guard up stopped a player's swing.
+        if (defender instanceof Mob && direct instanceof ServerPlayer hitter && direct == source.getEntity()) {
+            feedback(hitter, CombatFeedbackPayload.Kind.MOB_BLOCKED, defender);
+        }
+    }
+
+    /**
+     * Raises the mob's shield (a real item use, so every client sees it and the shield blocks from
+     * the front while up) and lowers it again after the guard window. Blocking again keeps it up.
+     */
+    private static void raiseGuard(Mob mob, InteractionHand hand) {
+        int ticks = DCConfig.MOB_GUARD_TICKS.get();
+        if (ticks <= 0) {
+            mob.swing(hand);
+            return;
+        }
+        if (!(mob.isUsingItem() && mob.getUsedItemHand() == hand)) {
+            if (mob.isUsingItem()) mob.stopUsingItem();
+            mob.startUsingItem(hand);
+        }
+        GUARD_UNTIL.put(mob, serverTicks + ticks);
+        schedule(ticks, () -> {
+            Long until = GUARD_UNTIL.get(mob);
+            if (until == null || until > serverTicks) return; // raised again since
+            GUARD_UNTIL.remove(mob);
+            if (mob.isUsingItem() && WeaponProfile.isShield(mob.getUseItem())) mob.stopUsingItem();
+        });
     }
 
     @SubscribeEvent
@@ -522,6 +561,8 @@ public final class ServerCombat {
         ACTIVE_SWING.clear();
         STRIKES.clear();
         LAST_SWING_DIR.clear();
+        GUARD_UNTIL.clear();
+        OPENING_HITS.clear();
         TASKS.clear();
     }
 
